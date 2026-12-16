@@ -60,7 +60,8 @@ Confluence "Sentriage Triage Rules" ─────┤  rule rows: rule, paramet
   - `parseRulesPage.js`: reads and validates the Confluence rules table. Validation is all-or-nothing: one invalid row and the built-in verified rules are used instead, with the errors shown, because a half-read rule set could silently drop the same-day rule.
   - `extract.js`: suggests explicitly labelled numbers from the referral text ("PASI 12", "VYA %6"), in English and Turkish. It never infers yes/no findings, and suggestions are never evaluated until the triager accepts them.
   - `comment.js`: the cited Jira comment, in Atlassian Document Format.
-- **`src/triage.js`**: Forge integration. Loads the rules page by exact title through the content API (not the search index, so edits apply immediately), stores referral data as a Jira issue property with the user's own permissions, re-evaluates on the server before writing anything back, and queries Teamwork Graph.
+- **`src/triage.js`**: Forge integration. Loads the rules page by exact title through the Confluence REST v2 pages API (not the search index, so edits apply immediately), stores referral data as a Jira issue property with the user's own permissions, re-evaluates on the server before writing anything back, and queries Teamwork Graph.
+- **`src/rulesSync.js`**: a trigger on Confluence page created/updated events that reads, validates and stores the rules page in Forge storage, shared by the app's Jira and Confluence installations. Jira falls back to this synced copy when it can't read Confluence directly; the result says which path was used.
 - **`src/index.js`**: issue panel resolvers and the Rovo action.
 - **`static/hello-world/`**: the issue panel (Custom UI, React).
 - **`manifest.yml`**: `jira:issuePanel`, `rovo:agent`, `rovo:mcp`, the shared `action`, and scopes.

@@ -4,7 +4,7 @@ import { evaluateReferral } from './engine/evaluate.js';
 import { parseRulesPage } from './engine/parseRulesPage.js';
 import { adfToText, suggestNumericFields } from './engine/extract.js';
 import { buildTriageComment } from './engine/comment.js';
-import { RULES_PAGE_TITLE, readSyncedRules } from './rulesSync.js';
+import { RULES_PAGE_TITLE, readSyncedRules, pageInfoFromV2 } from './rulesSync.js';
 
 // Jira issue property keys. Issue properties are key/value JSON stored on
 // the issue itself, readable and writable through the Jira REST API with
@@ -46,25 +46,19 @@ export async function loadRules() {
   // 1. Direct read.
   let directProblem;
   try {
+    // Confluence REST v2; the v1 content endpoints answer 410 Gone.
     const res = await api
       .asApp()
-      .requestConfluence(route`/wiki/rest/api/content?title=${RULES_PAGE_TITLE}&type=page&expand=body.storage,version,space`);
+      .requestConfluence(route`/wiki/api/v2/pages?title=${RULES_PAGE_TITLE}&body-format=storage&limit=5`);
     if (res.ok) {
       const data = await res.json();
       const pages = data.results || [];
       if (pages.length > 1) {
-        return builtin(`More than one page is titled "${RULES_PAGE_TITLE}" (spaces: ${pages.map((p) => p.space?.key).join(', ')}); keep exactly one.`);
+        return builtin(`More than one page is titled "${RULES_PAGE_TITLE}" (page IDs: ${pages.map((p) => p.id).join(', ')}); keep exactly one.`);
       }
       if (pages.length === 1) {
         const page = pages[0];
-        const pageInfo = {
-          title: page.title,
-          pageId: page.id,
-          version: page.version?.number,
-          space: page.space?.key,
-          url: data._links?.base && page._links?.webui ? `${data._links.base}${page._links.webui}` : null,
-        };
-        return fromPage(pageInfo, parseRulesPage(page.body?.storage?.value || ''), 'direct');
+        return fromPage(pageInfoFromV2(page, data._links?.base), parseRulesPage(page.body?.storage?.value || ''), 'direct');
       }
       directProblem = `No Confluence page titled "${RULES_PAGE_TITLE}" was found.`;
     } else {

@@ -65,10 +65,9 @@ permissions:
   scopes:
     - read:jira-work
     - write:jira-work
-    - read:confluence-content.all
+    - read:page:confluence
     - read:confluence-content.summary
     - storage:app
-    - read:confluence-space.summary
     - read:chat:rovo
     - read:graph:issue:jira
 app:

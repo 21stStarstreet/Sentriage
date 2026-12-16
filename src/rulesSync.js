@@ -39,24 +39,17 @@ export async function onConfluencePageEvent(event) {
  * instead of silently using an older, valid version.
  */
 export async function syncRulesPage(pageId) {
-  const res = await api
-    .asApp()
-    .requestConfluence(route`/wiki/rest/api/content/${pageId}?expand=body.storage,version,space`);
+  // Confluence REST v2 (/wiki/api/v2/pages): the v1 content endpoints are
+  // deprecated and answer 410 Gone for this app.
+  const res = await api.asApp().requestConfluence(route`/wiki/api/v2/pages/${pageId}?body-format=storage`);
   if (!res.ok) {
     console.warn('Rules page sync: reading the page failed', res.status);
     return;
   }
   const page = await res.json();
   const parsed = parseRulesPage(page.body?.storage?.value || '');
-  const base = page._links?.base || '';
   const record = {
-    page: {
-      title: page.title,
-      pageId: page.id,
-      version: page.version?.number,
-      space: page.space?.key,
-      url: base && page._links?.webui ? `${base}${page._links.webui}` : null,
-    },
+    page: pageInfoFromV2(page, page._links?.base),
     syncedAt: new Date().toISOString(),
     rows: parsed.rows,
     priorityMapping: parsed.priorityMapping,
@@ -64,6 +57,22 @@ export async function syncRulesPage(pageId) {
   };
   await kvs.set(RULES_STORAGE_KEY, record);
   console.log(`Rules page synced: v${record.page.version}, ${parsed.errors.length === 0 ? `${parsed.rows.length} rows` : `${parsed.errors.length} errors`}`);
+}
+
+/**
+ * Normalises a Confluence REST v2 page object into the page info Sentriage
+ * shows next to every result. v2 identifies spaces by numeric ID rather
+ * than key, and returns the site base URL in the response's _links.
+ */
+export function pageInfoFromV2(page, base) {
+  const webui = page._links?.webui;
+  return {
+    title: page.title,
+    pageId: page.id,
+    version: page.version?.number,
+    spaceId: page.spaceId,
+    url: base && webui ? `${base}${webui}` : null,
+  };
 }
 
 /** Returns the last stored rules record, or undefined if none was synced. */
