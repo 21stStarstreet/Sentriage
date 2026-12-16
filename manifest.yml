@@ -39,7 +39,7 @@ modules:
       name: Assess referral urgency
       function: assessReferralUrgency
       actionVerb: GET
-      description: Evaluates a psoriasis referral on a Jira issue against cited guideline rules (NICE CG153, TR2025, EuroGuiDerm 2025) and returns urgency, applied rules with sources, guideline conflicts and missing information. Use for triage questions about a specific issue.
+      description: Triages a psoriasis referral on a Jira issue against cited guideline rules. Returns urgency, applied rules with sources, guideline conflicts and missing information. Use for triage questions about a specific issue.
       inputs:
         issueKey:
           title: Issue key
