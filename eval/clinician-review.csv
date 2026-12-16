@@ -1,0 +1,13 @@
+id,vignette,sentriage_urgency,sentriage_rules,clinician_urgency,clinician_notes
+"v01","52-year-old man, plaque psoriasis for 20 years, now red and scaling over almost the whole body for 5 days, shivering, feels unwell. GP unable to estimate PASI.","SAME_DAY","U1","",""
+"v02","29-year-old woman, sudden widespread sterile pustules on erythematous skin, fever 38.6 C. Previously stable plaque psoriasis; recently stopped oral steroids prescribed elsewhere.","SAME_DAY","U1","",""
+"v03","41-year-old man, PASI 16, BSA 18%, DLQI 19. Three topical regimens over a year without control. No pustules, no erythroderma. Morning stiffness in fingers for 45 minutes.","PRIORITY","R1 S2 S3 I1 P1 | flags: PSA_ASSESSMENT","",""
+"v04","35-year-old woman, PASI 6, BSA 4%, DLQI 14. Plaques on the scalp (severe, extending to forehead) and genital area. Avoiding intimacy and swimming.","PRIORITY","R1 S3 I1","",""
+"v05","63-year-old man, PASI 3, BSA 2%, DLQI 2, PGA 1. Elbows and knees only, well controlled with calcipotriol/betamethasone. Asks for a dermatology check-up.","NOT_INDICATED","S1","",""
+"v06","15-year-old girl, new scaly plaques on trunk after a sore throat 2 weeks ago, small drop-like lesions. No systemic symptoms.","ROUTINE","U2","",""
+"v07","47-year-old woman, PASI 12, BSA 11%, DLQI 7. Works outdoors, says the plaques bother her little. No special sites, no joint symptoms.","ROUTINE","R1 I1 S4 | flags: SEVERITY_GAP","",""
+"v08","38-year-old man on methotrexate 15 mg weekly for 6 months, PASI 14, DLQI 16, painful fissured palms and soles; methotrexate stopped once for raised liver enzymes.","PRIORITY","S2 S3 B1 I1","",""
+"v09","Referral letter: ""Psoriasis, please see."" No further details. Age 30.","INCOMPLETE","","",""
+"v10","55-year-old woman, PASI 5, BSA 10%, DLQI 6. Onycholysis in one toenail, no other special sites. Topicals partly effective.","NOT_INDICATED","I1 S1 | flags: SYSTEMIC_CANDIDATE","",""
+"v11","44-year-old man, PASI 8, BSA 7%, DLQI 13. Intensely itchy plaques keeping him awake. GP unsure whether this is psoriasis or eczema.","PRIORITY","R1 S3","",""
+"v12","26-year-old woman, psoriasis cleared on adalimumab, stopped 2 months ago for pregnancy planning, now PASI 18 and DLQI 21 with rapid spread.","PRIORITY","S2 B1","",""
