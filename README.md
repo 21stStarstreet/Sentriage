@@ -43,8 +43,8 @@ In Confluence, create one or more pages describing referral criteria, tag each w
 
 Being upfront about where this stands, rather than overstating it:
 
-- **Negation isn't handled.** The urgency classifier does plain substring matching, so a description containing "no systemic symptoms" will still match the `systemic symptoms` high-urgency keyword. A production version needs at least simple negation-scope detection before the keyword match.
-- **Single-term guideline search.** Guideline search is keyed off the one clinical term the classifier matched, not a full semantic match against the issue. This is deliberately conservative (it won't surface an irrelevant guideline) but it also means a guideline will go unmatched if it uses different terminology than the keyword list.
+- **Negation handling is simple, not full NLP.** A short lookbehind window catches common patterns ("no systemic symptoms", "denies joint involvement", "without rapid progression"), but it isn't scoped negation parsing and can miss more complex phrasing.
+- **Guideline search is keyed off matched clinical keywords, not full semantic understanding.** It ORs together every clinical term the classifier matched (not just one), which is far more robust than a single term, but it's still keyword-based rather than a true semantic/guideline-grounded match — a guideline using entirely different terminology than the keyword list will still go unmatched.
 - **Keyword list is small and illustrative**, not a validated clinical ruleset.
 
 ## Roadmap
@@ -52,7 +52,7 @@ Being upfront about where this stands, rather than overstating it:
 - Replace the keyword classifier with an eval'd, guideline-grounded scoring approach (building on prior RAG evaluation work from SEDA).
 - Rovo agent + Rovo MCP integration for conversational triage queries.
 - Teamwork Graph integration to surface related past requests.
-- Negation-aware text parsing.
+- Fuller negation/scope-aware text parsing.
 
 ## License
 
