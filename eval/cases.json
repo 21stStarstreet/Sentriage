@@ -1,0 +1,134 @@
+[
+  {
+    "id": "high-01",
+    "text": "Patient presents with pustular psoriasis, rapid progression over the last week, and systemic symptoms including fever. Urgent dermatology evaluation requested.",
+    "expected": "high",
+    "note": "Original SENT-1 seed case: three high-tier keywords, no negation."
+  },
+  {
+    "id": "high-02",
+    "text": "New referral for erythroderma affecting over 90% of body surface area, patient is febrile and tachycardic.",
+    "expected": "high",
+    "note": "Single clear high-tier keyword (erythroderma) with supporting clinical detail."
+  },
+  {
+    "id": "high-03",
+    "text": "Known psoriasis patient now reporting joint involvement with swelling and morning stiffness in both hands, in addition to worsening skin plaques.",
+    "expected": "high",
+    "note": "Joint involvement alone should trigger high tier."
+  },
+  {
+    "id": "high-04",
+    "text": "Rapid progression of plaques over 72 hours, covering back, chest, and both legs. Patient reports feeling generally unwell.",
+    "expected": "high",
+    "note": "Rapid progression keyword, no explicit systemic symptoms wording."
+  },
+  {
+    "id": "high-05",
+    "text": "Patient admitted to A&E with widespread pustular lesions and systemic symptoms; dermatology opinion requested urgently before discharge.",
+    "expected": "high",
+    "note": "Both a high-tier (pustular, systemic symptoms) and a medium-tier (widespread) keyword present — high should win."
+  },
+  {
+    "id": "medium-01",
+    "text": "Patient with widespread plaque psoriasis, treatment failure on two prior topical regimens, requesting specialist review.",
+    "expected": "medium",
+    "note": "Classic medium case from SENT-3 seed data."
+  },
+  {
+    "id": "medium-02",
+    "text": "Longstanding psoriasis significantly affecting quality of life, patient reports difficulty sleeping and increasing social withdrawal.",
+    "expected": "medium",
+    "note": "Quality of life keyword only."
+  },
+  {
+    "id": "medium-03",
+    "text": "Moderate plaque psoriasis across both forearms, not responding as well as expected to current topical steroid.",
+    "expected": "medium",
+    "note": "Moderate keyword, no mention of treatment failure explicitly."
+  },
+  {
+    "id": "medium-04",
+    "text": "Patient has tried two topical treatments without improvement (treatment failure) and is requesting an escalation of care.",
+    "expected": "medium",
+    "note": "Treatment failure keyword, phrased slightly differently from medium-01."
+  },
+  {
+    "id": "low-01",
+    "text": "Patient with mild localized plaque psoriasis, stable",
+    "expected": "low",
+    "note": "Classic low case from SENT-2 seed data."
+  },
+  {
+    "id": "low-02",
+    "text": "Stable, longstanding localized psoriasis on both elbows, well controlled on current emollient routine.",
+    "expected": "low",
+    "note": "Stable + localized, both low tier."
+  },
+  {
+    "id": "low-03",
+    "text": "Mild flare of psoriasis on the scalp only, patient otherwise well and asymptomatic elsewhere.",
+    "expected": "low",
+    "note": "Mild keyword only, no higher-tier signal present."
+  },
+  {
+    "id": "negation-01",
+    "text": "Patient denies joint involvement and has no systemic symptoms. Presents with widespread plaques and treatment failure on topical therapy.",
+    "expected": "medium",
+    "note": "Both high-tier keywords are explicitly negated; the only affirmed signal is medium-tier (widespread, treatment failure)."
+  },
+  {
+    "id": "negation-02",
+    "text": "No pustular lesions noted on exam. Patient has stable, mild localized psoriasis of the lower legs.",
+    "expected": "low",
+    "note": "High-tier keyword (pustular) is negated; only low-tier signal remains."
+  },
+  {
+    "id": "negation-03",
+    "text": "Patient has mild localized plaques; without rapid progression and without systemic symptoms. No change from last visit.",
+    "expected": "low",
+    "note": "Two high-tier keywords negated via 'without'; only low-tier signal remains."
+  },
+  {
+    "id": "negation-04",
+    "text": "No joint involvement, but new pustular lesions with associated joint involvement elsewhere noted on today's exam.",
+    "expected": "high",
+    "note": "First mention of 'joint involvement' is negated, but a second, non-negated occurrence later in the text should still be caught, and 'pustular' is unnegated. Regression test for the affirmed-keyword re-scan logic."
+  },
+  {
+    "id": "negation-05",
+    "text": "Patient's skin exam is negative for erythroderma. Widespread plaque psoriasis with treatment failure on topical therapy is otherwise noted.",
+    "expected": "medium",
+    "note": "'Negative for' negation phrase; only medium-tier signal remains."
+  },
+  {
+    "id": "negation-06",
+    "text": "Pustular changes were ruled out on today's review. Patient reports moderate plaques with some quality of life impact.",
+    "expected": "medium",
+    "note": "Known classifier limitation, not a test bug: the negation word appears AFTER the keyword here ('Pustular ... were ruled out'), but the classifier only checks a lookbehind window for negation words BEFORE a keyword, so this postposed negation isn't caught. Left failing on purpose as documented evidence of the 'simple, not full NLP' limitation already called out in the README."
+  },
+  {
+    "id": "ambiguous-01",
+    "text": "Patient referred by GP for a dermatology opinion on a long-standing skin complaint. No further details provided in the referral letter.",
+    "expected": "medium",
+    "note": "No classifier keywords present at all — should default conservatively to medium rather than low."
+  },
+  {
+    "id": "ambiguous-02",
+    "text": "Routine follow-up requested for ongoing psoriasis management; no specific concerns raised by the referring clinician.",
+    "expected": "medium",
+    "note": "No keyword matches — default-to-medium behaviour."
+  },
+  {
+    "id": "mixed-01",
+    "text": "Patient has mild psoriasis on the arms but new-onset systemic symptoms including fever and malaise over the past two days.",
+    "expected": "high",
+    "note": "Both a low-tier (mild) and a high-tier (systemic symptoms) keyword present — high should take priority regardless of ordering in the text."
+  },
+  {
+    "id": "mixed-02",
+    "text": "Stable baseline psoriasis, but now presenting with widespread new plaques and treatment failure on topical steroids over the last month.",
+    "expected": "medium",
+    "note": "Low-tier (stable) and medium-tier (widespread, treatment failure) keywords both present — medium should win over low."
+  }
+]
