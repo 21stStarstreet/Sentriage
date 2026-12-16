@@ -1,141 +1,356 @@
 import api, { route } from '@forge/api';
+import { DEFAULT_RULE_ROWS, REFERRAL_FIELDS } from './engine/defaultRules.js';
+import { evaluateReferral } from './engine/evaluate.js';
+import { parseRulesPage } from './engine/parseRulesPage.js';
+import { adfToText, suggestNumericFields } from './engine/extract.js';
+import { buildTriageComment } from './engine/comment.js';
 
-// The urgency classifier itself lives in ./classifier.js, kept free of any
-// @forge/api import so eval/run-eval.mjs can exercise it with plain Node,
-// outside the Forge runtime. Re-exported here so nothing else in the app
-// needs to know the classifier moved.
-export { URGENCY_KEYWORDS, hasAffirmedKeyword, scoreUrgency } from './classifier.js';
-import { scoreUrgency } from './classifier.js';
+// Title of the Confluence page holding the rule table. Looked up by exact
+// title through the content API, which reads the page directly instead of
+// going through Confluence's search index (a newly edited page is usable
+// immediately, and a site with a lagging index still works).
+export const RULES_PAGE_TITLE = 'Sentriage Triage Rules';
 
-export async function searchGuidelines(matchedKeywords, fallbackText) {
-  // Simple text search over Confluence pages tagged with the
-  // "sentriage-guideline" label (Day 1: CQL text search; will be
-  // expanded into real guideline-grounding by Day 4).
-  //
-  // Search on the matched clinical keyword(s) themselves (e.g. "pustular",
-  // "mild"), not the raw issue summary: Confluence's `text ~ "..."`
-  // operator matches a quoted multi-word value as a near-exact phrase,
-  // so searching on the issue's own wording only works when that exact
-  // wording happens to appear in the guideline page too. A clinical term
-  // is far more likely to actually appear in the relevant guideline and
-  // is what we based the urgency call on anyway. We OR together every
-  // matched keyword (not just one) since guideline pages don't all use
-  // the same wording as each other.
-  const terms = matchedKeywords && matchedKeywords.length > 0
-    ? matchedKeywords
-    : [fallbackText.split(' ').slice(0, 3).join(' ')];
-  const textClause = terms.map((t) => `text ~ "${t}"`).join(' OR ');
-  const cql = `label = "sentriage-guideline" AND (${textClause})`;
-  // NOTE: the `route` tagged template already URL-encodes interpolated
-  // values, so the cql string must be passed in raw (unencoded) here —
-  // encoding it manually caused double-encoding and silently broken
-  // searches (Confluence returned 0 results / non-OK responses).
-  const res = await api.asApp().requestConfluence(
-    route`/wiki/rest/api/content/search?cql=${cql}&limit=3&expand=body.view,space`
-  );
-  if (!res.ok) {
-    console.warn('Confluence search failed', res.status);
-    return [];
+// Jira issue property keys. Issue properties are key/value JSON stored on
+// the issue itself, readable and writable through the Jira REST API with
+// the user's own permissions.
+const REFERRAL_PROPERTY = 'sentriage-referral'; // structured referral fields entered by the triager
+const ASSESSMENT_PROPERTY = 'sentriage-assessment'; // last confirmed triage result
+
+const LABEL_PREFIX = 'sentriage-';
+
+// ---------------------------------------------------------------------------
+// Rules
+// ---------------------------------------------------------------------------
+
+/**
+ * Loads the rule rows from Confluence, falling back to the built-in
+ * verified defaults (identical to docs/CRITERIA.md) when the page is
+ * missing, ambiguous or invalid. The returned `source` always says which
+ * one was used, and why, so the UI and the Jira comment can show it.
+ *
+ * Uses asApp(): the rules page is shared configuration, not user data,
+ * and every triager must see the same rule set regardless of their own
+ * Confluence permissions.
+ */
+export async function loadRules() {
+  const builtin = (reason, errors = []) => ({
+    rows: DEFAULT_RULE_ROWS,
+    priorityMapping: {},
+    source: { kind: 'builtin', reason, errors },
+  });
+
+  let res;
+  try {
+    res = await api
+      .asApp()
+      .requestConfluence(
+        route`/wiki/rest/api/content?title=${RULES_PAGE_TITLE}&type=page&expand=body.storage,version,space`
+      );
+  } catch (e) {
+    console.warn('Rules page lookup failed', e);
+    return builtin('Could not reach Confluence.');
   }
+  if (!res.ok) {
+    return builtin(`Confluence returned status ${res.status} for the rules page lookup.`);
+  }
+
   const data = await res.json();
-  return (data.results || []).map((r) => ({
-    title: r.title,
-    space: r.space?.key,
-    url: r._links?.webui,
-    excerpt: (r.body?.view?.value || '').replace(/<[^>]+>/g, '').slice(0, 300),
-  }));
+  const pages = data.results || [];
+  if (pages.length === 0) return builtin(`No Confluence page titled "${RULES_PAGE_TITLE}" was found.`);
+  if (pages.length > 1) {
+    return builtin(`More than one page is titled "${RULES_PAGE_TITLE}" (spaces: ${pages.map((p) => p.space?.key).join(', ')}); keep exactly one.`);
+  }
+
+  const page = pages[0];
+  const parsed = parseRulesPage(page.body?.storage?.value || '');
+  const pageInfo = {
+    title: page.title,
+    pageId: page.id,
+    version: page.version?.number,
+    space: page.space?.key,
+    url: data._links?.base && page._links?.webui ? `${data._links.base}${page._links.webui}` : null,
+  };
+  if (parsed.errors.length > 0) {
+    return { ...builtin('The Confluence rules page has errors, so the built-in rules were used instead.', parsed.errors), page: pageInfo };
+  }
+  return { rows: parsed.rows, priorityMapping: parsed.priorityMapping, source: { kind: 'confluence', ...pageInfo } };
 }
 
-// Looks up other work items in the same Jira project via the Teamwork
-// Graph API, as a lightweight "related past referrals" signal: a triage
-// agent reviewing a new referral can see at a glance whether similar
-// requests have come through before. This is a Preview-phase Atlassian
-// API, so every failure mode (missing scope consent, API shape changes,
-// no cloudId/projectId available) is treated as "no related items" rather
-// than surfaced as an error — this is a nice-to-have enrichment, never a
-// blocker for the core urgency assessment.
-export async function findRelatedReferrals(cloudId, projectId, currentIssueKey) {
-  if (!cloudId || !projectId) return [];
+// ---------------------------------------------------------------------------
+// Referral data (issue property)
+// ---------------------------------------------------------------------------
+
+// Plausible ranges for numeric fields. Values outside are rejected rather
+// than clamped, so a typo can't silently become a valid score.
+const NUMERIC_RANGES = { age: [0, 120], pasi: [0, 72], bsa: [0, 100], dlqi: [0, 30], pga: [0, 6], nailsAffected: [0, 20] };
+
+/**
+ * Keeps only known referral fields, with the right types. Anything blank
+ * or invalid becomes null (unknown). Returns { fields, errors }.
+ */
+export function sanitizeReferral(input) {
+  const fields = {};
+  const errors = [];
+  for (const f of REFERRAL_FIELDS) {
+    const raw = input ? input[f.key] : undefined;
+    if (raw === undefined || raw === null || raw === '') {
+      fields[f.key] = null;
+    } else if (f.kind === 'number') {
+      const n = Number(raw);
+      const [min, max] = NUMERIC_RANGES[f.key] || [-Infinity, Infinity];
+      if (Number.isNaN(n) || n < min || n > max) {
+        errors.push(`${f.label}: "${raw}" is not a valid value (${min}-${max}).`);
+        fields[f.key] = null;
+      } else {
+        fields[f.key] = n;
+      }
+    } else if (raw === true || raw === false) {
+      fields[f.key] = raw;
+    } else {
+      errors.push(`${f.label}: expected yes, no or blank.`);
+      fields[f.key] = null;
+    }
+  }
+  return { fields, errors };
+}
+
+async function readIssueProperty(issueKey, propertyKey) {
+  const res = await api.asUser().requestJira(route`/rest/api/3/issue/${issueKey}/properties/${propertyKey}`);
+  if (res.status === 404) return null;
+  if (!res.ok) {
+    console.warn(`Reading ${propertyKey} on ${issueKey} failed`, res.status);
+    return null;
+  }
+  return (await res.json()).value;
+}
+
+async function writeIssueProperty(issueKey, propertyKey, value) {
+  const res = await api.asUser().requestJira(route`/rest/api/3/issue/${issueKey}/properties/${propertyKey}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(value),
+  });
+  return res.ok ? null : `Saving to the issue failed (status ${res.status}). You may not have permission to edit this issue.`;
+}
+
+/** Saves the triager's structured referral data on the issue. */
+export async function saveReferral(issueKey, input, accountId) {
+  const { fields, errors } = sanitizeReferral(input);
+  if (errors.length > 0) return { ok: false, errors };
+  const error = await writeIssueProperty(issueKey, REFERRAL_PROPERTY, {
+    fields,
+    savedBy: accountId || null,
+    savedAt: new Date().toISOString(),
+  });
+  return error ? { ok: false, errors: [error] } : { ok: true };
+}
+
+// ---------------------------------------------------------------------------
+// Similar confirmed referrals (Teamwork Graph)
+// ---------------------------------------------------------------------------
+
+/**
+ * Finds other work items in the same project through the Teamwork Graph
+ * API, then keeps those that have a confirmed Sentriage assessment sharing
+ * at least one applied rule with the current one. That turns "other issues
+ * in this project" into "past referrals triaged for the same reasons",
+ * which is what a triager can actually use for consistency.
+ *
+ * Teamwork Graph is a preview API, so any failure yields an empty list
+ * rather than blocking the assessment.
+ */
+export async function findSimilarReferrals(cloudId, projectId, currentIssueKey, appliedRuleIds) {
+  if (!cloudId || !projectId || appliedRuleIds.length === 0) return [];
 
   const spaceAri = `ari:cloud:jira:${cloudId}:project/${projectId}`;
   const query = `
     query sentriage_related_referrals($spaceAri: ID!) {
-      jiraSpaceWorkItems(spaceAri: $spaceAri, first: 10) {
-        edges {
-          node {
-            ... on JiraWorkItem {
-              key
-              summary
-              webUrl
-            }
-          }
-        }
+      jiraSpaceWorkItems(spaceAri: $spaceAri, first: 25) {
+        edges { node { ... on JiraWorkItem { key summary webUrl } } }
       }
     }`;
 
+  let items;
   try {
     const rawResult = await api.asUser().requestTeamworkGraph(query, { spaceAri });
-    // Unlike the @forge/bridge frontend version (which resolves directly to
-    // { data, errors }), the backend api.asUser().requestTeamworkGraph(...)
-    // resolves to a fetch-style Response object, same as requestJira /
-    // requestConfluence — it must be read with .json() before the GraphQL
-    // payload is available.
+    // The backend requestTeamworkGraph resolves to a fetch-style Response
+    // (unlike the @forge/bridge frontend version, which resolves to the
+    // parsed { data, errors }), so it must be read with .json().
     const result = typeof rawResult?.json === 'function' ? await rawResult.json() : rawResult;
-    if (result?.errors?.length) {
-      console.warn('Teamwork Graph query returned errors', result.errors);
-    }
-    const edges = result?.data?.jiraSpaceWorkItems?.edges || [];
-    return edges
+    if (result?.errors?.length) console.warn('Teamwork Graph query returned errors', result.errors);
+    items = (result?.data?.jiraSpaceWorkItems?.edges || [])
       .map((e) => e.node)
-      .filter((n) => n?.key && n.key !== currentIssueKey)
-      .slice(0, 3);
+      .filter((n) => n?.key && n.key !== currentIssueKey);
   } catch (e) {
     console.warn('Teamwork Graph query failed', e);
     return [];
   }
+
+  const withAssessments = await Promise.all(
+    items.map(async (item) => ({ ...item, assessment: await readIssueProperty(item.key, ASSESSMENT_PROPERTY) }))
+  );
+
+  const current = new Set(appliedRuleIds);
+  return withAssessments
+    .filter((i) => i.assessment?.appliedRules?.some((id) => current.has(id)))
+    .map((i) => ({
+      key: i.key,
+      summary: i.summary,
+      webUrl: i.webUrl,
+      urgency: i.assessment.urgency,
+      sharedRules: i.assessment.appliedRules.filter((id) => current.has(id)),
+    }))
+    .slice(0, 5);
 }
 
-// Shared by both the jira:issuePanel resolver and the assess-referral-urgency
-// Rovo action: fetches the issue, scores urgency, finds the matching
-// guideline(s), and looks up related past referrals via Teamwork Graph.
-// Returns a plain, JSON-serializable object in both cases, and never
-// throws — Rovo action functions must return an object rather than
-// erroring, so an issue that can't be read comes back as an explicit error
-// field instead of crashing the caller.
-export async function assessIssue(issueKey, cloudId) {
-  if (!issueKey) {
-    return { issueKey: issueKey || null, error: 'No issue key was provided.' };
-  }
+// ---------------------------------------------------------------------------
+// Assessment
+// ---------------------------------------------------------------------------
 
-  const issueRes = await api
+async function readIssue(issueKey) {
+  const res = await api
     .asUser()
-    .requestJira(route`/rest/api/3/issue/${issueKey}?fields=summary,description,project`);
+    .requestJira(route`/rest/api/3/issue/${issueKey}?fields=summary,description,project,labels,priority`);
+  if (!res.ok) return { error: `Could not read issue ${issueKey} (status ${res.status}). It may not exist, or you may not have permission to view it.` };
+  return { issue: await res.json() };
+}
 
-  if (!issueRes.ok) {
-    return {
-      issueKey,
-      error: `Could not read issue ${issueKey} (status ${issueRes.status}). It may not exist, or you may not have permission to view it.`,
-    };
-  }
+/**
+ * Shared by the issue panel resolver and the Rovo action. Never throws:
+ * Rovo action functions must return an object, so failures come back as
+ * an `error` field.
+ */
+export async function assessIssue(issueKey, cloudId) {
+  if (!issueKey) return { issueKey: null, error: 'No issue key was provided.' };
 
-  const issue = await issueRes.json();
-  const summary = issue.fields?.summary || '';
-  const descriptionText = JSON.stringify(issue.fields?.description || '');
-  const combinedText = `${summary} ${descriptionText}`;
+  const { issue, error } = await readIssue(issueKey);
+  if (error) return { issueKey, error };
 
-  const { urgency, matchedKeywords } = scoreUrgency(combinedText);
-  const guidelineMatches = await searchGuidelines(matchedKeywords, summary);
-  const relatedReferrals = await findRelatedReferrals(cloudId, issue.fields?.project?.id, issueKey);
+  const [referral, rules, lastConfirmed] = await Promise.all([
+    readIssueProperty(issueKey, REFERRAL_PROPERTY),
+    loadRules(),
+    readIssueProperty(issueKey, ASSESSMENT_PROPERTY),
+  ]);
+
+  // With no saved referral data every field is unknown, which the engine
+  // reports as INCOMPLETE with the list of what's needed. That is the
+  // honest answer for a referral nobody has structured yet.
+  const fields = referral?.fields || {};
+  const assessment = evaluateReferral(fields, rules.rows);
+
+  // Prefill suggestions from the free text, only for fields not yet saved.
+  const text = `${issue.fields?.summary || ''}\n${adfToText(issue.fields?.description)}`;
+  const suggestions = suggestNumericFields(text).filter((s) => fields[s.field] === null || fields[s.field] === undefined);
+
+  const appliedRules = assessment.rules.filter((r) => r.outcome === true).map((r) => r.id);
+  const similarReferrals = await findSimilarReferrals(cloudId, issue.fields?.project?.id, issueKey, appliedRules);
 
   return {
     issueKey,
-    urgency,
-    guidelineMatches,
-    relatedReferrals,
-    conflict: guidelineMatches.length > 1 && guidelineMatches[0].space !== guidelineMatches[1]?.space,
-    note:
-      guidelineMatches.length === 0
-        ? 'No matching guideline passage was found in Confluence for this issue.'
-        : null,
+    summary: issue.fields?.summary,
+    hasReferralData: Boolean(referral),
+    referral: fields,
+    referralSavedAt: referral?.savedAt || null,
+    suggestions,
+    fieldSchema: REFERRAL_FIELDS,
+    assessment,
+    rulesSource: rules.source,
+    priorityMapping: rules.priorityMapping,
+    lastConfirmed,
+    similarReferrals,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Confirm: write the result back to Jira
+// ---------------------------------------------------------------------------
+
+/**
+ * Called when the clinician confirms the triage result. Re-evaluates on
+ * the server from the saved referral data (never trusting a result sent
+ * from the browser), then:
+ *   1. posts a comment listing the applied rules with their citations,
+ *   2. replaces any previous sentriage-* label with the new urgency label,
+ *   3. sets the Jira priority, if the rules page maps this urgency to one,
+ *   4. stores the confirmed result as an issue property (used by
+ *      findSimilarReferrals on other issues).
+ * Returns what was done, step by step, so the UI can report partial
+ * failures honestly.
+ */
+export async function confirmTriage(issueKey, accountId) {
+  const { issue, error } = await readIssue(issueKey);
+  if (error) return { ok: false, steps: [{ step: 'read issue', ok: false, detail: error }] };
+
+  const [referral, rules] = await Promise.all([readIssueProperty(issueKey, REFERRAL_PROPERTY), loadRules()]);
+  const assessment = evaluateReferral(referral?.fields || {}, rules.rows);
+  const steps = [];
+
+  // 3 first, so the comment can say whether the priority was applied.
+  let priorityApplied = null;
+  const targetPriority = rules.priorityMapping?.[assessment.urgency];
+  if (targetPriority) {
+    const res = await api.asUser().requestJira(route`/rest/api/3/issue/${issueKey}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fields: { priority: { name: targetPriority } } }),
+    });
+    if (res.ok) {
+      priorityApplied = targetPriority;
+      steps.push({ step: 'priority', ok: true, detail: `Priority set to ${targetPriority}.` });
+    } else {
+      steps.push({
+        step: 'priority',
+        ok: false,
+        detail: `Could not set priority "${targetPriority}" (status ${res.status}). Check the priority name on the rules page matches this site.`,
+      });
+    }
+  } else {
+    steps.push({ step: 'priority', ok: true, detail: 'No priority mapping for this urgency; priority left unchanged.' });
+  }
+
+  // 1. Comment
+  const commentBody = buildTriageComment(assessment, {
+    rulesSource: rules.source,
+    confirmedByAccountId: accountId,
+    priorityApplied,
+  });
+  const commentRes = await api.asUser().requestJira(route`/rest/api/3/issue/${issueKey}/comment`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ body: commentBody }),
+  });
+  steps.push({
+    step: 'comment',
+    ok: commentRes.ok,
+    detail: commentRes.ok ? 'Triage comment added.' : `Adding the comment failed (status ${commentRes.status}).`,
+  });
+
+  // 2. Label: swap any previous sentriage-* label for the new one.
+  const newLabel = `${LABEL_PREFIX}${assessment.urgency.toLowerCase().replace(/_/g, '-')}`;
+  const oldLabels = (issue.fields?.labels || []).filter((l) => l.startsWith(LABEL_PREFIX) && l !== newLabel);
+  const labelRes = await api.asUser().requestJira(route`/rest/api/3/issue/${issueKey}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ update: { labels: [...oldLabels.map((l) => ({ remove: l })), { add: newLabel }] } }),
+  });
+  steps.push({
+    step: 'label',
+    ok: labelRes.ok,
+    detail: labelRes.ok ? `Label ${newLabel} applied.` : `Updating labels failed (status ${labelRes.status}).`,
+  });
+
+  // 4. Stored result for similar-referral lookups.
+  const appliedRules = assessment.rules.filter((r) => r.outcome === true).map((r) => r.id);
+  const propError = await writeIssueProperty(issueKey, ASSESSMENT_PROPERTY, {
+    urgency: assessment.urgency,
+    severity: assessment.severity,
+    appliedRules,
+    rulesSource: rules.source.kind === 'confluence' ? { pageId: rules.source.pageId, version: rules.source.version } : { kind: 'builtin' },
+    confirmedBy: accountId || null,
+    confirmedAt: new Date().toISOString(),
+  });
+  steps.push({ step: 'record', ok: !propError, detail: propError || 'Result recorded on the issue.' });
+
+  return { ok: steps.every((s) => s.ok), urgency: assessment.urgency, steps };
 }

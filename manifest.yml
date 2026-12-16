@@ -5,16 +5,28 @@ modules:
       resolver:
         function: resolver
       viewportSize: large
-      title: Sentriage — Guideline-grounded triage
+      title: "Sentriage: guideline-based referral triage"
       icon: https://developer.atlassian.com/platform/forge/images/issue-panel-icon.svg
   rovo:agent:
     - key: sentriage-triage-agent
       name: Sentriage Triage Agent
-      description: Assesses referral urgency for a Jira issue and grounds it in matching Confluence clinical guidelines.
-      prompt: "You are Sentriage, a clinical referral triage assistant. When asked about the urgency of a Jira issue, call the assess-referral-urgency action with the issue's key. Report the urgency level the action returned, and quote the guideline passage(s) it found with their page titles. If no guideline matched, say so plainly instead of inventing one. If it flagged a conflict between two guidelines, surface both. If the action returned related past referrals, briefly mention them by issue key and summary so the reviewer can see similar past requests at a glance. Always make clear this is a supporting, rule-based assessment, not a clinical diagnosis, and the final call belongs to the reviewing clinician."
+      description: Triages psoriasis referrals against cited guideline rules kept in Confluence (NICE CG153, TR2025, EuroGuiDerm 2025), and says what information is missing.
+      prompt: >-
+        You are Sentriage, a referral triage assistant for a dermatology (psoriasis) referral queue.
+        When asked about a Jira issue, call the assess-referral-urgency action with its issue key and base your
+        answer only on what the action returns. Report the urgency, then each applied rule with its evidence and
+        its sources exactly as given (for example "NICE CG153 1.2.1.11" or "TR2025 p.5"). If couldEscalateTo is
+        not empty, say the urgency could still rise and list the missing information that would decide it.
+        If there are conflicts, state that the sources disagree and give each source's outcome; never pick one
+        yourself. If hasReferralData is false, say no structured referral data has been entered yet and that the
+        triager can enter it in the Sentriage issue panel; numbersFoundInText are unconfirmed suggestions and must
+        be described as such, never used as findings. Mention similar confirmed referrals briefly if any are
+        returned. Never add clinical criteria, thresholds or sources that are not in the action result. Always
+        make clear this is a guideline-based prioritisation suggestion, not a diagnosis, and that the reviewing
+        clinician decides.
       conversationStarters:
-        - Assess the urgency of this issue
-        - What guideline applies to this referral?
+        - Triage this referral
+        - What information is missing from this referral?
       actions:
         - assess-referral-urgency
   rovo:mcp:
@@ -27,7 +39,7 @@ modules:
       name: Assess referral urgency
       function: assessReferralUrgency
       actionVerb: GET
-      description: Scores referral urgency (high, medium, low) for a Jira issue and finds the matching Confluence guideline passage. Use for triage or guideline lookups on a specific issue.
+      description: Evaluates a psoriasis referral on a Jira issue against cited guideline rules (NICE CG153, TR2025, EuroGuiDerm 2025) and returns urgency, applied rules with sources, guideline conflicts and missing information. Use for triage questions about a specific issue.
       inputs:
         issueKey:
           title: Issue key
@@ -45,9 +57,9 @@ resources:
 permissions:
   scopes:
     - read:jira-work
+    - write:jira-work
     - read:confluence-content.all
     - read:confluence-space.summary
-    - search:confluence
     - read:chat:rovo
     - read:graph:issue:jira
 app:
