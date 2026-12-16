@@ -120,7 +120,13 @@ export async function findRelatedReferrals(cloudId, projectId, currentIssueKey) 
     }`;
 
   try {
-    const result = await api.asUser().requestTeamworkGraph(query, { spaceAri });
+    const rawResult = await api.asUser().requestTeamworkGraph(query, { spaceAri });
+    // Unlike the @forge/bridge frontend version (which resolves directly to
+    // { data, errors }), the backend api.asUser().requestTeamworkGraph(...)
+    // resolves to a fetch-style Response object, same as requestJira /
+    // requestConfluence — it must be read with .json() before the GraphQL
+    // payload is available.
+    const result = typeof rawResult?.json === 'function' ? await rawResult.json() : rawResult;
     if (result?.errors?.length) {
       console.warn('Teamwork Graph query returned errors', result.errors);
     }
