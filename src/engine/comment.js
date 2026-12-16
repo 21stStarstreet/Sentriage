@@ -65,7 +65,7 @@ export function buildTriageComment(assessment, meta) {
   const sourceLine =
     source.kind === 'confluence'
       ? `Rules: Confluence page "${source.title}", version ${source.version}.`
-      : 'Rules: Sentriage built-in verified rule set (no valid Confluence rules page found).';
+      : `Rules: Sentriage built-in verified rule set. ${source.reason || ''}`.trim();
   content.push(para(text(sourceLine)));
 
   if (meta.priorityApplied) {
