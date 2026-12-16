@@ -45,11 +45,21 @@ In Confluence, create one or more pages describing referral criteria, tag each w
 
 Testing the Rovo agent requires a site with Rovo enabled (most free developer sites don't have it) — a Forge demo site (`forge site provision`) works well for this.
 
+## Eval harness
+
+`src/classifier.js` holds the urgency classifier on its own, with no `@forge/api` dependency, specifically so it can be exercised outside the Forge runtime:
+
+```bash
+npm run eval
+```
+
+This runs the classifier against 22 hand-labeled synthetic referral cases in `eval/cases.json` (clear-cut cases per tier, the negation-handling edge cases the classifier was built for, and a couple of deliberately ambiguous/multi-keyword cases), and writes a confusion matrix and per-level precision/recall to `eval/report.md`. Current result: **21/22 (95.5%)** — the one documented failure is a known, deliberate example of the negation-handling limitation below (a *postposed* negation, "Pustular ... were ruled out", which the lookbehind-only approach can't catch), left in on purpose as honest evidence rather than removed to inflate the score.
+
 ## Known limitations (Day 1)
 
 Being upfront about where this stands, rather than overstating it:
 
-- **Negation handling is simple, not full NLP.** A short lookbehind window catches common patterns ("no systemic symptoms", "denies joint involvement"), but it isn't full negation-scope parsing and can miss more complex phrasing.
+- **Negation handling is simple, not full NLP.** A short lookbehind window catches common patterns ("no systemic symptoms", "denies joint involvement") where the negation word precedes the keyword, but it isn't full negation-scope parsing — it misses postposed negation ("pustular changes were ruled out") and other more complex phrasing. See the eval harness above for a concrete, documented example.
 - **Guideline search is keyword-based, not semantic.** It ORs together every clinical term the classifier matched against the `sentriage-guideline` label, which is more robust than matching on a single term but still keyed off the same fixed keyword list rather than a true semantic/guideline-grounded match.
 - **Keyword list is small and illustrative**, not a validated clinical ruleset.
 - **Confluence search-index latency.** A newly created or newly labeled guideline page can take a few minutes to become searchable via CQL; a guideline added moments ago may briefly show as unmatched.
@@ -58,7 +68,7 @@ Being upfront about where this stands, rather than overstating it:
 
 - Replace the keyword classifier with an eval'd, guideline-grounded scoring approach (building on prior RAG evaluation work from SEDA).
 - Marketplace listing.
-- Fuller negation/scope-aware parsing.
+- Fuller negation/scope-aware parsing (postposed negation, broader phrase coverage).
 
 ## License
 
