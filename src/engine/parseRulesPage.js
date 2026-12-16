@@ -66,8 +66,22 @@ function cellText(html) {
     .trim();
 }
 
-// Splits storage-format HTML into rows of cell texts. Handles <th> and
-// <td>, attributes on any tag, and nested inline markup inside cells.
+// Splits storage-format HTML into tables, each a list of rows of cell
+// texts. Tables are not nested in Confluence storage format, so a
+// non-greedy match from <table> to </table> is sufficient.
+export function extractTables(storageHtml) {
+  const tables = [];
+  const tableRe = /<table\b[^>]*>([\s\S]*?)<\/table>/gi;
+  let m;
+  while ((m = tableRe.exec(storageHtml || '')) !== null) {
+    const rows = extractTableRows(m[1]);
+    if (rows.length > 0) tables.push(rows);
+  }
+  return tables;
+}
+
+// Splits a chunk of storage-format HTML into rows of cell texts. Handles
+// <th> and <td>, attributes on any tag, and nested inline markup in cells.
 export function extractTableRows(storageHtml) {
   const rows = [];
   const rowRe = /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi;
@@ -94,17 +108,75 @@ function splitParam(param) {
   return { dimension: param, comparator: null };
 }
 
+// Urgency values that may appear in the optional priority-mapping table.
+export const URGENCY_VALUES = ['SAME_DAY', 'PRIORITY', 'ROUTINE', 'NOT_INDICATED', 'INCOMPLETE'];
+
+// Parses the optional second table, which maps Sentriage urgency values to
+// this site's Jira priority names (priority schemes differ between sites,
+// so this can't be hard-coded):
+//
+//   | Urgency  | Jira priority |
+//   | SAME_DAY | Highest       |
+//
+// Returns { mapping, errors }. An absent table is not an error: Sentriage
+// then leaves the issue priority alone and only writes its comment/label.
+function parsePriorityTable(table) {
+  const errors = [];
+  const header = table[0].map((h) => h.toLowerCase());
+  const uIdx = header.indexOf('urgency');
+  const pIdx = header.indexOf('jira priority');
+  const mapping = {};
+  table.slice(1).forEach((cells, i) => {
+    const urgency = (cells[uIdx] || '').trim().toUpperCase();
+    const priority = (cells[pIdx] || '').trim();
+    if (!urgency && !priority) return;
+    if (!URGENCY_VALUES.includes(urgency)) {
+      errors.push(`Priority table row ${i + 2}: unknown urgency "${urgency}" (expected one of ${URGENCY_VALUES.join(', ')}).`);
+    } else if (!priority) {
+      errors.push(`Priority table row ${i + 2}: no Jira priority given for ${urgency}.`);
+    } else {
+      mapping[urgency] = priority;
+    }
+  });
+  return { mapping, errors };
+}
+
 /**
  * @param {string} storageHtml  the page body in Confluence storage format
- * @returns {{ rows: Array|null, errors: string[] }}
+ * @returns {{ rows: Array|null, priorityMapping: object, errors: string[] }}
  *   rows is null whenever errors is non-empty.
  */
 export function parseRulesPage(storageHtml) {
-  const errors = [];
-  const table = extractTableRows(storageHtml || '');
-  if (table.length === 0) {
-    return { rows: null, errors: ['No table found on the rules page.'] };
+  const tables = extractTables(storageHtml);
+  const isRules = (t) => {
+    const h = t[0].map((c) => c.toLowerCase());
+    return h.includes('rule') && h.includes('parameter');
+  };
+  const isPriority = (t) => {
+    const h = t[0].map((c) => c.toLowerCase());
+    return h.includes('urgency') && h.includes('jira priority');
+  };
+
+  const rulesTables = tables.filter(isRules);
+  if (rulesTables.length === 0) {
+    return { rows: null, priorityMapping: {}, errors: ['No rules table (with "Rule" and "Parameter" columns) found on the page.'] };
   }
+  if (rulesTables.length > 1) {
+    return { rows: null, priorityMapping: {}, errors: ['More than one rules table found on the page; keep exactly one.'] };
+  }
+
+  const priorityTable = tables.find(isPriority);
+  const priority = priorityTable ? parsePriorityTable(priorityTable) : { mapping: {}, errors: [] };
+
+  const result = parseRulesTable(rulesTables[0]);
+  const errors = [...result.errors, ...priority.errors];
+  return errors.length > 0
+    ? { rows: null, priorityMapping: {}, errors }
+    : { rows: result.rows, priorityMapping: priority.mapping, errors: [] };
+}
+
+function parseRulesTable(table) {
+  const errors = [];
 
   // Locate columns from the header row.
   const header = table[0].map((h) => h.toLowerCase());
@@ -168,7 +240,7 @@ export function parseRulesPage(storageHtml) {
     }
   }
 
-  return errors.length > 0 ? { rows: null, errors } : { rows, errors: [] };
+  return { rows, errors };
 }
 
 // Renders parameter rows as a Confluence storage-format table. Used to
@@ -182,6 +254,16 @@ export function renderRulesTable(rows) {
       const value = Array.isArray(r.value) ? r.value.join(', ') : r.value;
       return `<tr><td>${esc(r.rule)}</td><td>${esc(r.param)}</td><td>${esc(value)}</td><td>${esc(r.source)}</td><td>${esc(r.location)}</td></tr>`;
     })
+    .join('');
+  return `<table><tbody>${head}${body}</tbody></table>`;
+}
+
+// Renders the optional urgency -> Jira priority table.
+export function renderPriorityTable(mapping) {
+  const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const head = '<tr><th>Urgency</th><th>Jira priority</th></tr>';
+  const body = Object.entries(mapping)
+    .map(([u, p]) => `<tr><td>${esc(u)}</td><td>${esc(p)}</td></tr>`)
     .join('');
   return `<table><tbody>${head}${body}</tbody></table>`;
 }

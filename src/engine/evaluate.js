@@ -198,11 +198,23 @@ function evaluateRule(ruleId, rows, referral) {
   else if (known.length === results.length) outcome = known[0].check.value;
   else outcome = null;
 
+  // Evidence for an agreed "true" outcome: only the items every source
+  // agrees on. Example: with BSA = 10 and severe scalp involvement, both
+  // TR2025 and EG2025 make the patient a systemic candidate, but only
+  // TR2025 counts "BSA 10" towards it (>= 10 vs > 10). Showing "BSA 10 >= 10"
+  // as the reason would present a disputed criterion as settled, so only
+  // "Severe scalp involvement" is shown.
+  let evidence = [];
+  if (outcome === true) {
+    const perVersion = results.map((x) => new Set(x.check.evidence));
+    evidence = [...perVersion[0]].filter((e) => perVersion.every((s) => s.has(e)));
+  }
+
   return {
     id: ruleId,
     name: RULE_NAMES[ruleId] || ruleId,
     outcome,
-    evidence: [...new Set(results.flatMap((x) => (x.check.value ? x.check.evidence : [])))],
+    evidence,
     uses: [...new Set(results.flatMap((x) => x.check.uses))],
     citations: dedupeCitations(rows),
     bySource: conflict
