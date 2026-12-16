@@ -4,12 +4,7 @@ import { evaluateReferral } from './engine/evaluate.js';
 import { parseRulesPage } from './engine/parseRulesPage.js';
 import { adfToText, suggestNumericFields } from './engine/extract.js';
 import { buildTriageComment } from './engine/comment.js';
-
-// Title of the Confluence page holding the rule table. Looked up by exact
-// title through the content API, which reads the page directly instead of
-// going through Confluence's search index (a newly edited page is usable
-// immediately, and a site with a lagging index still works).
-export const RULES_PAGE_TITLE = 'Sentriage Triage Rules';
+import { RULES_PAGE_TITLE, readSyncedRules } from './rulesSync.js';
 
 // Jira issue property keys. Issue properties are key/value JSON stored on
 // the issue itself, readable and writable through the Jira REST API with
@@ -24,10 +19,14 @@ const LABEL_PREFIX = 'sentriage-';
 // ---------------------------------------------------------------------------
 
 /**
- * Loads the rule rows from Confluence, falling back to the built-in
- * verified defaults (identical to docs/CRITERIA.md) when the page is
- * missing, ambiguous or invalid. The returned `source` always says which
- * one was used, and why, so the UI and the Jira comment can show it.
+ * Loads the rule rows, trying in order:
+ *   1. the Confluence page, read directly by exact title (content API, not
+ *      the search index, so an edit applies immediately);
+ *   2. the copy synced from Confluence by the page-event trigger (see
+ *      rulesSync.js), used when the direct read isn't possible from Jira;
+ *   3. the built-in verified rules.
+ * The returned `source` always says which one was used and why, so the
+ * panel, the Rovo answer and the Jira comment can show it.
  *
  * Uses asApp(): the rules page is shared configuration, not user data,
  * and every triager must see the same rule set regardless of their own
@@ -39,42 +38,57 @@ export async function loadRules() {
     priorityMapping: {},
     source: { kind: 'builtin', reason, errors },
   });
+  const fromPage = (pageInfo, parsed, via, extra = {}) =>
+    parsed.errors.length > 0
+      ? { ...builtin(`The Confluence rules page (version ${pageInfo.version}) has errors, so the built-in rules were used instead.`, parsed.errors), page: pageInfo }
+      : { rows: parsed.rows, priorityMapping: parsed.priorityMapping, source: { kind: 'confluence', via, ...pageInfo, ...extra } };
 
-  let res;
+  // 1. Direct read.
+  let directProblem;
   try {
-    res = await api
+    const res = await api
       .asApp()
-      .requestConfluence(
-        route`/wiki/rest/api/content?title=${RULES_PAGE_TITLE}&type=page&expand=body.storage,version,space`
-      );
+      .requestConfluence(route`/wiki/rest/api/content?title=${RULES_PAGE_TITLE}&type=page&expand=body.storage,version,space`);
+    if (res.ok) {
+      const data = await res.json();
+      const pages = data.results || [];
+      if (pages.length > 1) {
+        return builtin(`More than one page is titled "${RULES_PAGE_TITLE}" (spaces: ${pages.map((p) => p.space?.key).join(', ')}); keep exactly one.`);
+      }
+      if (pages.length === 1) {
+        const page = pages[0];
+        const pageInfo = {
+          title: page.title,
+          pageId: page.id,
+          version: page.version?.number,
+          space: page.space?.key,
+          url: data._links?.base && page._links?.webui ? `${data._links.base}${page._links.webui}` : null,
+        };
+        return fromPage(pageInfo, parseRulesPage(page.body?.storage?.value || ''), 'direct');
+      }
+      directProblem = `No Confluence page titled "${RULES_PAGE_TITLE}" was found.`;
+    } else {
+      directProblem = `Confluence returned status ${res.status} for the rules page lookup.`;
+    }
   } catch (e) {
     console.warn('Rules page lookup failed', e);
-    return builtin('Could not reach Confluence.');
-  }
-  if (!res.ok) {
-    return builtin(`Confluence returned status ${res.status} for the rules page lookup.`);
+    directProblem = 'Could not reach Confluence.';
   }
 
-  const data = await res.json();
-  const pages = data.results || [];
-  if (pages.length === 0) return builtin(`No Confluence page titled "${RULES_PAGE_TITLE}" was found.`);
-  if (pages.length > 1) {
-    return builtin(`More than one page is titled "${RULES_PAGE_TITLE}" (spaces: ${pages.map((p) => p.space?.key).join(', ')}); keep exactly one.`);
+  // 2. Synced copy.
+  let synced;
+  try {
+    synced = await readSyncedRules();
+  } catch (e) {
+    console.warn('Reading synced rules failed', e);
+  }
+  if (synced?.page) {
+    const parsed = { rows: synced.rows, priorityMapping: synced.priorityMapping || {}, errors: synced.errors || [] };
+    return fromPage(synced.page, parsed, 'synced', { syncedAt: synced.syncedAt });
   }
 
-  const page = pages[0];
-  const parsed = parseRulesPage(page.body?.storage?.value || '');
-  const pageInfo = {
-    title: page.title,
-    pageId: page.id,
-    version: page.version?.number,
-    space: page.space?.key,
-    url: data._links?.base && page._links?.webui ? `${data._links.base}${page._links.webui}` : null,
-  };
-  if (parsed.errors.length > 0) {
-    return { ...builtin('The Confluence rules page has errors, so the built-in rules were used instead.', parsed.errors), page: pageInfo };
-  }
-  return { rows: parsed.rows, priorityMapping: parsed.priorityMapping, source: { kind: 'confluence', ...pageInfo } };
+  // 3. Built-in.
+  return builtin(`${directProblem} No synced copy of the rules page exists yet either; publish the page once to sync it.`);
 }
 
 // ---------------------------------------------------------------------------

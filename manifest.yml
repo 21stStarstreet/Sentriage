@@ -45,7 +45,15 @@ modules:
           type: string
           required: true
           description: "The Jira issue key to assess, e.g. SENT-1"
+  trigger:
+    - key: sentriage-rules-sync
+      function: onConfluencePageEvent
+      events:
+        - avi:confluence:created:page
+        - avi:confluence:updated:page
   function:
+    - key: onConfluencePageEvent
+      handler: index.onConfluencePageEvent
     - key: resolver
       handler: index.handler
     - key: assessReferralUrgency
@@ -58,6 +66,8 @@ permissions:
     - read:jira-work
     - write:jira-work
     - read:confluence-content.all
+    - read:confluence-content.summary
+    - storage:app
     - read:confluence-space.summary
     - read:chat:rovo
     - read:graph:issue:jira

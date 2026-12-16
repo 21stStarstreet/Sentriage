@@ -133,7 +133,8 @@ function RulesSource({ source }) {
         ) : (
           source.title
         )}{' '}
-        (version {source.version})
+        (version {source.version}
+        {source.via === 'synced' && source.syncedAt ? `, synced ${new Date(source.syncedAt).toLocaleString()}` : ''})
       </div>
     );
   }

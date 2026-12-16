@@ -64,7 +64,7 @@ export function buildTriageComment(assessment, meta) {
   const source = meta.rulesSource || {};
   const sourceLine =
     source.kind === 'confluence'
-      ? `Rules: Confluence page "${source.title}", version ${source.version}.`
+      ? `Rules: Confluence page "${source.title}", version ${source.version}${source.via === 'synced' ? ' (synced copy)' : ''}.`
       : `Rules: Sentriage built-in verified rule set. ${source.reason || ''}`.trim();
   content.push(para(text(sourceLine)));
 

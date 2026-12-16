@@ -24,6 +24,10 @@ resolver.define('confirmTriage', async (req) => {
 
 export const handler = resolver.getDefinitions();
 
+// Confluence page-event trigger: keeps a validated copy of the rules page
+// in app storage (see rulesSync.js for why).
+export { onConfluencePageEvent } from './rulesSync';
+
 // Rovo action backing `assess-referral-urgency`, used by the Sentriage
 // Rovo agent and exposed as an MCP tool. Returns a compact, citation-first
 // summary rather than the panel's full payload: a language model reporting
@@ -52,7 +56,7 @@ export async function assessReferralUrgency(payload, context) {
     numbersFoundInText: result.suggestions.map((s) => `${s.field}=${s.value} ("${s.snippet}"), not yet confirmed by the triager`),
     rulesSource:
       result.rulesSource.kind === 'confluence'
-        ? `Confluence page "${result.rulesSource.title}" v${result.rulesSource.version}`
+        ? `Confluence page "${result.rulesSource.title}" v${result.rulesSource.version}${result.rulesSource.via === 'synced' ? ` (synced ${result.rulesSource.syncedAt})` : ''}`
         : `built-in verified rules (${result.rulesSource.reason})`,
     lastConfirmed: result.lastConfirmed ? { urgency: result.lastConfirmed.urgency, at: result.lastConfirmed.confirmedAt } : null,
     similarConfirmedReferrals: result.similarReferrals.map((s) => ({ key: s.key, summary: s.summary, urgency: s.urgency, sharedRules: s.sharedRules })),
