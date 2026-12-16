@@ -353,14 +353,23 @@ export function evaluateReferral(referral, ruleRows) {
     { tier: 'ROUTINE', rules: ['R1', 'U2'] },
   ];
 
+  // A tier can be undetermined for two different reasons, and the result
+  // must not confuse them:
+  //   - missing data: a rule it depends on reads an unknown field, so the
+  //     referral is INCOMPLETE and the referrer can be asked for it;
+  //   - conflict: every field is known, but sources disagree on a rule
+  //     (e.g. a clinic's own threshold next to the guideline's), so no
+  //     amount of extra data will settle it: that is CLINICIAN_REVIEW.
   let confirmed = null;
   const undetermined = [];
+  const undeterminedByMissing = [];
   for (const { tier, rules } of tierChecks) {
     const outcomes = rules.map(is).filter((o) => o !== undefined);
     if (outcomes.includes(true)) {
       confirmed = tier;
       break;
     }
+    if (outcomes.includes(null)) undeterminedByMissing.push(tier);
     if (outcomes.includes(null) || outcomes.includes('conflict')) undetermined.push(tier);
   }
   // Nothing triggered and nothing left undetermined: mild disease with no
@@ -375,18 +384,26 @@ export function evaluateReferral(referral, ruleRows) {
   }
   // A higher tier that can't be ruled out keeps the result open, so only
   // tiers above the confirmed one count as "could escalate".
-  const couldEscalateTo = confirmed
-    ? undetermined.filter((t) => URGENCY_ORDER.indexOf(t) > URGENCY_ORDER.indexOf(confirmed))
-    : undetermined;
+  const above = (t) => !confirmed || URGENCY_ORDER.indexOf(t) > URGENCY_ORDER.indexOf(confirmed);
+  const couldEscalateTo = undetermined.filter(above);
+  const missingBlocks = undeterminedByMissing.filter(above);
 
-  // SAME_DAY that can't be ruled out is treated as blocking: with an unknown
-  // erythroderma/GPP status we report the referral as incomplete rather than
-  // assign a lower tier.
+  // Precedence:
+  //   SAME_DAY confirmed                         -> SAME_DAY
+  //   SAME_DAY open because data is missing      -> INCOMPLETE (always blocking)
+  //   SAME_DAY open because sources disagree     -> CLINICIAN_REVIEW
+  //   nothing confirmed, some tier missing data  -> INCOMPLETE
+  //   nothing confirmed, only conflicts left     -> CLINICIAN_REVIEW
+  //   otherwise                                  -> the confirmed tier, with
+  //                                                 couldEscalateTo listing
+  //                                                 any higher open tiers
   let urgency;
   if (confirmed === 'SAME_DAY') urgency = 'SAME_DAY';
-  else if (couldEscalateTo.includes('SAME_DAY')) urgency = 'INCOMPLETE';
+  else if (missingBlocks.includes('SAME_DAY')) urgency = 'INCOMPLETE';
+  else if (couldEscalateTo.includes('SAME_DAY')) urgency = 'CLINICIAN_REVIEW';
   else if (needsReview) urgency = 'CLINICIAN_REVIEW';
-  else urgency = confirmed || 'INCOMPLETE';
+  else if (confirmed) urgency = confirmed;
+  else urgency = missingBlocks.length > 0 ? 'INCOMPLETE' : 'CLINICIAN_REVIEW';
 
   // ---- Missing fields -----------------------------------------------------
   // Only fields that could still change the urgency are worth asking the

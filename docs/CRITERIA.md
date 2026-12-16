@@ -120,6 +120,9 @@ The guidelines define severity and eligibility. Turning those into a queue prior
 | S4, or any rule where sources disagree | shown alongside the urgency as a flag for clinician review |
 | I1 true while urgency is `NOT_INDICATED` (e.g. one affected nail) | flagged: IPC systemic candidacy and NICE referral criteria disagree in practice, and Sentriage leaves that call to the clinician |
 
-A same-day rule (U1) that cannot be ruled out because erythroderma or generalised pustular status is unknown makes the result `INCOMPLETE`, whatever else is known.
+A tier can be left open for two different reasons, and the result keeps them apart:
+
+- **Missing data** (a rule reads an unknown field): the referral is `INCOMPLETE`, and the fields that could settle it are listed. A same-day rule (U1) that cannot be ruled out because erythroderma or generalised pustular status is unknown always makes the result `INCOMPLETE`, whatever else is known.
+- **Source disagreement** (every field known, but sources, e.g. a clinic's own row and a guideline row, give different outcomes): no extra data will settle it, so the result is `CLINICIAN_REVIEW` when nothing lower is confirmed, or when the disagreement is about the same-day rule. If a tier below the disputed one is confirmed, that tier stands and the disputed tier is shown as one the urgency could rise to.
 
 Sentriage never issues a diagnosis. Every result is a prioritisation suggestion for the reviewing clinician, with the rules that produced it.
