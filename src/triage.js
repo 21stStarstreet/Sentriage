@@ -92,20 +92,64 @@ export async function searchGuidelines(matchedKeywords, fallbackText) {
   }));
 }
 
+// Looks up other work items in the same Jira project via the Teamwork
+// Graph API, as a lightweight "related past referrals" signal: a triage
+// agent reviewing a new referral can see at a glance whether similar
+// requests have come through before. This is a Preview-phase Atlassian
+// API, so every failure mode (missing scope consent, API shape changes,
+// no cloudId/projectId available) is treated as "no related items" rather
+// than surfaced as an error — this is a nice-to-have enrichment, never a
+// blocker for the core urgency assessment.
+export async function findRelatedReferrals(cloudId, projectId, currentIssueKey) {
+  if (!cloudId || !projectId) return [];
+
+  const spaceAri = `ari:cloud:jira:${cloudId}:project/${projectId}`;
+  const query = `
+    query sentriage_related_referrals($spaceAri: ID!) {
+      jiraSpaceWorkItems(spaceAri: $spaceAri, first: 10) {
+        edges {
+          node {
+            ... on JiraWorkItem {
+              key
+              summary
+              webUrl
+            }
+          }
+        }
+      }
+    }`;
+
+  try {
+    const result = await api.asUser().requestTeamworkGraph(query, { spaceAri });
+    if (result?.errors?.length) {
+      console.warn('Teamwork Graph query returned errors', result.errors);
+    }
+    const edges = result?.data?.jiraSpaceWorkItems?.edges || [];
+    return edges
+      .map((e) => e.node)
+      .filter((n) => n?.key && n.key !== currentIssueKey)
+      .slice(0, 3);
+  } catch (e) {
+    console.warn('Teamwork Graph query failed', e);
+    return [];
+  }
+}
+
 // Shared by both the jira:issuePanel resolver and the assess-referral-urgency
-// Rovo action: fetches the issue, scores urgency, and finds the matching
-// guideline(s). Returns a plain, JSON-serializable object in both cases, and
-// never throws — Rovo action functions must return an object rather than
+// Rovo action: fetches the issue, scores urgency, finds the matching
+// guideline(s), and looks up related past referrals via Teamwork Graph.
+// Returns a plain, JSON-serializable object in both cases, and never
+// throws — Rovo action functions must return an object rather than
 // erroring, so an issue that can't be read comes back as an explicit error
 // field instead of crashing the caller.
-export async function assessIssue(issueKey) {
+export async function assessIssue(issueKey, cloudId) {
   if (!issueKey) {
     return { issueKey: issueKey || null, error: 'No issue key was provided.' };
   }
 
   const issueRes = await api
     .asUser()
-    .requestJira(route`/rest/api/3/issue/${issueKey}?fields=summary,description`);
+    .requestJira(route`/rest/api/3/issue/${issueKey}?fields=summary,description,project`);
 
   if (!issueRes.ok) {
     return {
@@ -121,11 +165,13 @@ export async function assessIssue(issueKey) {
 
   const { urgency, matchedKeywords } = scoreUrgency(combinedText);
   const guidelineMatches = await searchGuidelines(matchedKeywords, summary);
+  const relatedReferrals = await findRelatedReferrals(cloudId, issue.fields?.project?.id, issueKey);
 
   return {
     issueKey,
     urgency,
     guidelineMatches,
+    relatedReferrals,
     conflict: guidelineMatches.length > 1 && guidelineMatches[0].space !== guidelineMatches[1]?.space,
     note:
       guidelineMatches.length === 0

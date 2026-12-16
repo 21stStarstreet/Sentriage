@@ -49,6 +49,7 @@ permissions:
     - read:confluence-space.summary
     - search:confluence
     - read:chat:rovo
+    - read:graph:issue:jira
 app:
   runtime:
     name: nodejs22.x

@@ -36,8 +36,12 @@ function App() {
   if (!data) {
     return <div>Assessing…</div>;
   }
+  if (data.error) {
+    return <div style={{ color: '#DE350B' }}>{data.error}</div>;
+  }
 
   const urgency = URGENCY_LABEL[data.urgency] || URGENCY_LABEL.medium;
+  const relatedReferrals = data.relatedReferrals || [];
 
   return (
     <div style={{ fontFamily: 'sans-serif', fontSize: 14 }}>
@@ -86,6 +90,20 @@ function App() {
           </div>
         ))}
       </div>
+
+      {relatedReferrals.length > 0 && (
+        <div style={{ marginTop: 14 }}>
+          <strong>Related past referrals:</strong>
+          {relatedReferrals.map((r) => (
+            <div key={r.key} style={{ marginTop: 4 }}>
+              <a href={r.webUrl} target="_blank" rel="noreferrer">
+                {r.key}
+              </a>{' '}
+              — {r.summary}
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
