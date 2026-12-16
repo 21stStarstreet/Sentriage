@@ -70,3 +70,5 @@ app:
   compatibility:
     jira:
       required: true
+    confluence:
+      required: false
