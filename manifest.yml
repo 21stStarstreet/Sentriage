@@ -7,9 +7,38 @@ modules:
       viewportSize: large
       title: Sentriage — Guideline-grounded triage
       icon: https://developer.atlassian.com/platform/forge/images/issue-panel-icon.svg
+  rovo:agent:
+    - key: sentriage-triage-agent
+      name: Sentriage Triage Agent
+      description: Assesses referral urgency for a Jira issue and grounds it in matching Confluence clinical guidelines.
+      prompt: "You are Sentriage, a clinical referral triage assistant. When asked about the urgency of a Jira issue, call the assess-referral-urgency action with the issue's key. Report the urgency level the action returned, and quote the guideline passage(s) it found with their page titles. If no guideline matched, say so plainly instead of inventing one. If it flagged a conflict between two guidelines, surface both. Always make clear this is a supporting, rule-based assessment, not a clinical diagnosis, and the final call belongs to the reviewing clinician."
+      conversationStarters:
+        - Assess the urgency of this issue
+        - What guideline applies to this referral?
+      actions:
+        - assess-referral-urgency
+  rovo:mcp:
+    - key: sentriage-triage-mcp
+      name: Sentriage Triage MCP
+      tools:
+        - assess-referral-urgency
+  action:
+    - key: assess-referral-urgency
+      name: Assess referral urgency
+      function: assessReferralUrgency
+      actionVerb: GET
+      description: Scores referral urgency (high, medium, low) for a Jira issue and finds the matching Confluence guideline passage. Use for triage or guideline lookups on a specific issue.
+      inputs:
+        issueKey:
+          title: Issue key
+          type: string
+          required: true
+          description: "The Jira issue key to assess, e.g. SENT-1"
   function:
     - key: resolver
       handler: index.handler
+    - key: assessReferralUrgency
+      handler: index.assessReferralUrgency
 resources:
   - key: main
     path: static/hello-world/build
@@ -19,6 +48,7 @@ permissions:
     - read:confluence-content.all
     - read:confluence-space.summary
     - search:confluence
+    - read:chat:rovo
 app:
   runtime:
     name: nodejs22.x
