@@ -179,14 +179,26 @@ export async function findSimilarReferrals(cloudId, projectId, currentIssueKey, 
       }
     }`;
 
-  let items;
-  try {
+  // One retry after a short pause when Teamwork Graph marks its error as
+  // retryable (we have seen "Permission checks are temporarily
+  // unavailable", PERMISSION_RATE_LIMITED, 503, with retryable: true).
+  const runQuery = async () => {
     const rawResult = await api.asUser().requestTeamworkGraph(query, { spaceAri });
     // The backend requestTeamworkGraph resolves to a fetch-style Response
     // (unlike the @forge/bridge frontend version, which resolves to the
     // parsed { data, errors }), so it must be read with .json().
-    const result = typeof rawResult?.json === 'function' ? await rawResult.json() : rawResult;
-    if (result?.errors?.length) console.warn('Teamwork Graph query returned errors', result.errors);
+    return typeof rawResult?.json === 'function' ? rawResult.json() : rawResult;
+  };
+  const isRetryable = (result) => (result?.errors || []).some((e) => e?.extensions?.retryable === true);
+
+  let items;
+  try {
+    let result = await runQuery();
+    if (isRetryable(result)) {
+      await new Promise((resolve) => setTimeout(resolve, 800));
+      result = await runQuery();
+    }
+    if (result?.errors?.length) console.warn('Teamwork Graph query returned errors', result.errors.map((e) => e.message));
     items = (result?.data?.jiraSpaceWorkItems?.edges || [])
       .map((e) => e.node)
       .filter((n) => n?.key && n.key !== currentIssueKey);
