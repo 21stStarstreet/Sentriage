@@ -1,74 +1,105 @@
 # Sentriage
 
-**Guideline-grounded referral triage for Jira Service Management.**
+**Guideline-based referral triage for Jira, with every rule kept and cited in Confluence.**
 
-Built for [Atlassian Codegeist 2026](https://codegeist.devpost.com/) — Specialized Industries category (healthcare).
+Built for [Atlassian Codegeist 2026](https://codegeist.devpost.com/), Specialized Industries (healthcare).
 
-## What it does
+## The problem
 
-Sentriage is an Atlassian Forge app that assesses referral urgency for a dermatology triage queue, available both as a Jira issue panel and as a conversational Rovo agent (with the same assessment exposed as a Rovo MCP tool for other agents to call). For a given issue, it:
+A dermatology clinic's referral queue is a service queue: referrals arrive as free-text letters, someone has to decide which patients need to be seen today, which soon, and which can stay with their GP, and a large share arrive without the information needed to decide. The criteria for those decisions already exist in published guidelines, but they live in PDFs, and in practice each triager applies them from memory.
 
-1. Reads the issue's summary and description.
-2. Scores an urgency level (`high` / `medium` / `low`) using a conservative, negation-aware keyword classifier — when the signal is ambiguous, it always rounds up to the more urgent tier rather than the less urgent one.
-3. Searches a connected Confluence space for clinical referral guidelines (pages tagged `sentriage-guideline`), OR-ing together every clinical term the classifier matched, and surfaces the matching passage(s) directly.
-4. Flags when two matching guideline pages disagree, so the assessment is never presented as more settled than it actually is.
-5. Looks up other work items in the same Jira project via the Teamwork Graph API and surfaces a short "related past referrals" list, so a reviewer can see at a glance whether similar requests have come through before.
+## What Sentriage does
 
-The goal is to give a triage agent a fast, defensible first read on urgency — grounded in an organization's own clinical guidelines in Confluence, not a black box — while leaving the final call to a human. Every assessment (panel or Rovo) is explicit that this is a supporting, rule-based read, not a clinical diagnosis.
+Sentriage is an Atlassian Forge app for psoriasis referrals. On each Jira issue it:
 
-## Why
+1. **Evaluates the referral against explicit guideline rules**: same-day referral for generalised pustular psoriasis or erythroderma (NICE CG153 1.2.1.11), severity by PASI/BSA/DLQI and the upgrade criteria (TR2025 p.5, EuroGuiDerm 2025 p.23), referral indications (NICE CG153 1.2.1.10), systemic therapy candidacy (IPC criteria), biologic eligibility (TR2025 p.42) and psoriatic arthritis assessment (NICE CG153 1.2.2.1).
+2. **Shows why**: every conclusion lists the rule, the patient values that triggered it, and the source and page it comes from.
+3. **Never treats unknown as "no"**: if erythroderma status is unknown, a same-day referral can't be ruled out, so the result is *incomplete*, with only the missing information that could still change the urgency listed. That list is what the triager sends back to the referrer.
+4. **Surfaces disagreements between guidelines instead of hiding them**: TR2025 states the IPC body-surface-area criterion as BSA ≥ 10, EuroGuiDerm as BSA > 10%. For a patient with BSA exactly 10, Sentriage shows both sources and their different answers.
+5. **Says when the rules don't decide**: some score combinations fit neither the mild nor the moderate-to-severe definition. Sentriage reports *clinician review needed* rather than inventing a category.
+6. **Keeps the rules in Confluence**: thresholds and criteria live in a table on the *Sentriage Triage Rules* page, each row with its source. Edit a threshold there and every assessment changes. Add a row with your clinic's own threshold next to the guideline's, and Sentriage shows where your policy and the guideline disagree for a patient. EuroGuiDerm itself invites national societies to define their own severity grading (p.24).
+7. **Writes back on confirmation**: when the clinician confirms, Sentriage posts a comment listing the applied rules with their citations, sets a `sentriage-<urgency>` label, sets the Jira priority if the rules page maps one, and records the result on the issue.
+8. **Finds past referrals triaged for the same reasons**, through the Teamwork Graph API (other work items in the project, filtered to those confirmed for the same rules).
 
-This builds on earlier work on SEDA, a psoriasis referral decision-support system, adapted here into a Jira Service Management / Confluence workflow that a dermatology clinic or referral triage team could plausibly run day to day on Atlassian's stack.
+It is also available as a **Rovo agent** ("Triage this referral", "What information is missing?") and as a **Rovo MCP tool**, both returning the same cited result.
 
-## Architecture
+Sentriage does not diagnose. It turns the guideline rules a clinic already uses into a consistent, explainable first read of each referral, and the clinician makes the decision.
 
-- **`manifest.yml`** — declares:
-  - a `jira:issuePanel` module (`sentriage-triage-panel`) backed by a Forge function resolver;
-  - a `rovo:agent` module (`sentriage-triage-agent`) for conversational triage queries in Rovo Chat;
-  - a `rovo:mcp` module (`sentriage-triage-mcp`) exposing the same assessment as an MCP tool for other (including customer-built) Rovo agents;
-  - one shared `action` module (`assess-referral-urgency`) that both the agent and the MCP module call;
-  - the scopes needed to read Jira issues, search/read Confluence content, and (`read:chat:rovo`) expose the action to customer-created agents.
-- **`src/triage.js`** — the shared assessment logic used by both entry points: fetches the issue via `asUser()` (so it only ever sees what the requesting user can see), runs the negation-aware keyword classifier, searches Confluence via `asApp()` with a CQL query scoped to the `sentriage-guideline` label, and queries the Teamwork Graph API (`read:graph:issue:jira`) for other work items in the same project. Never throws — always returns a plain object, with an `error` field on failure, since Rovo action functions must return an object rather than erroring. The Teamwork Graph lookup in particular is treated as a nice-to-have: any failure (missing cloudId/project, API error) just yields an empty related-referrals list rather than blocking the core assessment.
-- **`src/index.js`** — two thin entry points over `triage.js`: the issue-panel resolver (`getTriageAssessment`) and the Rovo action handler (`assessReferralUrgency`). Both pass the Forge-provided `cloudId` through so the Teamwork Graph lookup can build the project's ARI.
-- **`static/hello-world/src/App.js`** — the custom UI React frontend rendered inside the issue panel. Calls `getTriageAssessment` via `@forge/bridge`, re-fetches on `JIRA_ISSUE_CHANGED`, and renders the urgency badge, any guideline conflict warning, the matched guideline excerpt(s), and the related-past-referrals list.
+## The rules and their sources
 
-## Setup
+Every rule is documented, with its source, page and verification, in **[docs/CRITERIA.md](docs/CRITERIA.md)**. The sources:
 
-```bash
-npm install
-cd static/hello-world && npm install && npm run build && cd ../..
-forge deploy
-forge install
+| Code | Source | Used for |
+|---|---|---|
+| NICE CG153 | Psoriasis: assessment and management, NICE (UK) | Same-day and routine referral, children, psoriatic arthritis assessment |
+| TR2025 | Türkiye Psoriasis Tedavi Kılavuzu 2025, TDD / PSOKİD | Severity definitions and upgrade criteria, IPC criteria, biologic eligibility |
+| EG2025 | EuroGuiDerm Guideline for the Systemic Treatment of Psoriasis Vulgaris (2023, updated 2025) | Severity definitions, IPC criteria |
+
+Two things are stated plainly rather than glossed over:
+
+- **TR2025 and EuroGuiDerm are treatment guidelines and contain no referral-urgency rules.** Urgency rules come from NICE CG153. The sources come from different health systems; every result names its source, and a clinic replaces the rule set with its own pathway on the Confluence page.
+- **The mapping from rule results to queue urgency is Sentriage's own policy**, documented in docs/CRITERIA.md, not something any guideline states.
+
+## How it works
+
+```
+Jira issue ──► Sentriage panel ──► referral fields (issue property)
+                                         │
+Confluence "Sentriage Triage Rules" ─────┤  rule rows: rule, parameter, value, source, location
+                                         ▼
+                                  src/engine/evaluate.js  (pure, no I/O)
+                                         │
+             urgency · applied rules + citations · conflicts · missing info
+                                         │
+           panel / Rovo agent / MCP tool / confirmed comment, label, priority
 ```
 
-In Confluence, create one or more pages describing referral criteria, tag each with the label `sentriage-guideline`. Sentriage will surface the ones that match an issue's urgency signal, through either the issue panel or the Rovo agent/MCP tool.
+- **`src/engine/`**: the triage engine, with no Forge dependency so it runs in plain Node for the eval.
+  - `defaultRules.js`: the verified rule rows (identical to docs/CRITERIA.md) and the referral field list.
+  - `evaluate.js`: three-valued logic (true / false / unknown) per rule; each rule is evaluated once per source and reported as a conflict when sources disagree; urgency mapping; missing-field reporting limited to fields that could change the urgency.
+  - `parseRulesPage.js`: reads and validates the Confluence rules table. Validation is all-or-nothing: one invalid row and the built-in verified rules are used instead, with the errors shown, because a half-read rule set could silently drop the same-day rule.
+  - `extract.js`: suggests explicitly labelled numbers from the referral text ("PASI 12", "VYA %6"), in English and Turkish. It never infers yes/no findings, and suggestions are never evaluated until the triager accepts them.
+  - `comment.js`: the cited Jira comment, in Atlassian Document Format.
+- **`src/triage.js`**: Forge integration. Loads the rules page by exact title through the content API (not the search index, so edits apply immediately), stores referral data as a Jira issue property with the user's own permissions, re-evaluates on the server before writing anything back, and queries Teamwork Graph.
+- **`src/index.js`**: issue panel resolvers and the Rovo action.
+- **`static/hello-world/`**: the issue panel (Custom UI, React).
+- **`manifest.yml`**: `jira:issuePanel`, `rovo:agent`, `rovo:mcp`, the shared `action`, and scopes.
 
-Testing the Rovo agent requires a site with Rovo enabled (most free developer sites don't have it) — a Forge demo site (`forge site provision`) works well for this.
-
-## Eval harness
-
-`src/classifier.js` holds the urgency classifier on its own, with no `@forge/api` dependency, specifically so it can be exercised outside the Forge runtime:
+## Eval
 
 ```bash
 npm run eval
 ```
 
-This runs the classifier against 22 hand-labeled synthetic referral cases in `eval/cases.json` (clear-cut cases per tier, the negation-handling edge cases the classifier was built for, and a couple of deliberately ambiguous/multi-keyword cases), and writes a confusion matrix and per-level precision/recall to `eval/report.md`. Current result: **21/22 (95.5%)** — the one documented failure is a known, deliberate example of the negation-handling limitation below (a *postposed* negation, "Pustular ... were ruled out", which the lookbehind-only approach can't catch), left in on purpose as honest evidence rather than removed to inflate the score.
+Writes `eval/report.md` and `eval/clinician-review.csv`:
 
-## Known limitations (Day 1)
+- **Specification conformance (39 cases)**: every rule, threshold boundaries (PASI and DLQI at 10, BSA 10 vs 11, age 18, PGA 2, one vs two nails), unknown-data behaviour, the BSA source conflict, and a clinic's own threshold row overriding the guideline's.
+- **Rules page parsing (11 cases)**: including the markup Confluence's editor adds, and invalid pages that must be rejected whole.
+- **Text prefill (6 cases)**: including numbers that must not be picked up.
+- **Clinician review sheet**: 12 realistic, deliberately mixed vignettes (borderline scores, conflicting signals, missing information) with Sentriage's output and an empty column for a dermatologist's own urgency. Agreement is reported for the rows a clinician fills in.
 
-Being upfront about where this stands, rather than overstating it:
+What this does and doesn't show: the conformance cases were written from the catalogue by the same developer who wrote the engine, so they prove the engine implements the catalogue faithfully, not that the catalogue is clinically right for every patient. That second question needs the clinician sheet filled in, and it is open.
 
-- **Negation handling is simple, not full NLP.** A short lookbehind window catches common patterns ("no systemic symptoms", "denies joint involvement") where the negation word precedes the keyword, but it isn't full negation-scope parsing — it misses postposed negation ("pustular changes were ruled out") and other more complex phrasing. See the eval harness above for a concrete, documented example.
-- **Guideline search is keyword-based, not semantic.** It ORs together every clinical term the classifier matched against the `sentriage-guideline` label, which is more robust than matching on a single term but still keyed off the same fixed keyword list rather than a true semantic/guideline-grounded match.
-- **Keyword list is small and illustrative**, not a validated clinical ruleset.
-- **Confluence search-index latency.** A newly created or newly labeled guideline page can take a few minutes to become searchable via CQL; a guideline added moments ago may briefly show as unmatched.
+## Setup
 
-## Roadmap
+```bash
+npm install
+cd static/hello-world && npm install --legacy-peer-deps && npm run build && cd ../..
+forge deploy
+forge install
+```
 
-- Replace the keyword classifier with an eval'd, guideline-grounded scoring approach (building on prior RAG evaluation work from SEDA).
-- Marketplace listing.
-- Fuller negation/scope-aware parsing (postposed negation, broader phrase coverage).
+Then create a Confluence page titled **Sentriage Triage Rules** containing the rules table (the layout is in docs/CRITERIA.md; `renderRulesTable` in `src/engine/parseRulesPage.js` generates it from the built-in rules). Without the page, Sentriage uses its built-in rules and says so on every issue. Optionally add a second table with columns *Urgency* and *Jira priority* to have confirmations set the priority.
+
+Testing the Rovo agent needs a site with Rovo enabled; a Forge demo site (`forge site provision`) works.
+
+## Known limitations
+
+- **One condition.** The rule set covers psoriasis referrals. The engine and rules-page format are generic, but other conditions would need their own rules and fields.
+- **Not clinically validated.** See *Eval* above.
+- **Mixed health systems.** The demo rule set combines UK referral rules with Turkish and European severity definitions, labelled throughout. A real deployment would use the clinic's own pathway.
+- **Rule logic is in code; parameters are in Confluence.** Thresholds, feature lists and sources are editable on the page; the structure of each rule (which parameters combine with AND or OR) and the urgency mapping are versioned in code.
+- **Prefill is numbers only**, by design.
 
 ## License
 
