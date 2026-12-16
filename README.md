@@ -12,6 +12,7 @@ Sentriage is an Atlassian Forge app that assesses referral urgency for a dermato
 2. Scores an urgency level (`high` / `medium` / `low`) using a conservative, negation-aware keyword classifier — when the signal is ambiguous, it always rounds up to the more urgent tier rather than the less urgent one.
 3. Searches a connected Confluence space for clinical referral guidelines (pages tagged `sentriage-guideline`), OR-ing together every clinical term the classifier matched, and surfaces the matching passage(s) directly.
 4. Flags when two matching guideline pages disagree, so the assessment is never presented as more settled than it actually is.
+5. Looks up other work items in the same Jira project via the Teamwork Graph API and surfaces a short "related past referrals" list, so a reviewer can see at a glance whether similar requests have come through before.
 
 The goal is to give a triage agent a fast, defensible first read on urgency — grounded in an organization's own clinical guidelines in Confluence, not a black box — while leaving the final call to a human. Every assessment (panel or Rovo) is explicit that this is a supporting, rule-based read, not a clinical diagnosis.
 
@@ -27,9 +28,9 @@ This builds on earlier work on SEDA, a psoriasis referral decision-support syste
   - a `rovo:mcp` module (`sentriage-triage-mcp`) exposing the same assessment as an MCP tool for other (including customer-built) Rovo agents;
   - one shared `action` module (`assess-referral-urgency`) that both the agent and the MCP module call;
   - the scopes needed to read Jira issues, search/read Confluence content, and (`read:chat:rovo`) expose the action to customer-created agents.
-- **`src/triage.js`** — the shared assessment logic used by both entry points: fetches the issue via `asUser()` (so it only ever sees what the requesting user can see), runs the negation-aware keyword classifier, and searches Confluence via `asApp()` with a CQL query scoped to the `sentriage-guideline` label. Never throws — always returns a plain object, with an `error` field on failure, since Rovo action functions must return an object rather than erroring.
-- **`src/index.js`** — two thin entry points over `triage.js`: the issue-panel resolver (`getTriageAssessment`) and the Rovo action handler (`assessReferralUrgency`).
-- **`static/hello-world/src/App.js`** — the custom UI React frontend rendered inside the issue panel. Calls `getTriageAssessment` via `@forge/bridge`, re-fetches on `JIRA_ISSUE_CHANGED`, and renders the urgency badge, any guideline conflict warning, and the matched guideline excerpt(s).
+- **`src/triage.js`** — the shared assessment logic used by both entry points: fetches the issue via `asUser()` (so it only ever sees what the requesting user can see), runs the negation-aware keyword classifier, searches Confluence via `asApp()` with a CQL query scoped to the `sentriage-guideline` label, and queries the Teamwork Graph API (`read:graph:issue:jira`) for other work items in the same project. Never throws — always returns a plain object, with an `error` field on failure, since Rovo action functions must return an object rather than erroring. The Teamwork Graph lookup in particular is treated as a nice-to-have: any failure (missing cloudId/project, API error) just yields an empty related-referrals list rather than blocking the core assessment.
+- **`src/index.js`** — two thin entry points over `triage.js`: the issue-panel resolver (`getTriageAssessment`) and the Rovo action handler (`assessReferralUrgency`). Both pass the Forge-provided `cloudId` through so the Teamwork Graph lookup can build the project's ARI.
+- **`static/hello-world/src/App.js`** — the custom UI React frontend rendered inside the issue panel. Calls `getTriageAssessment` via `@forge/bridge`, re-fetches on `JIRA_ISSUE_CHANGED`, and renders the urgency badge, any guideline conflict warning, the matched guideline excerpt(s), and the related-past-referrals list.
 
 ## Setup
 
@@ -56,7 +57,6 @@ Being upfront about where this stands, rather than overstating it:
 ## Roadmap
 
 - Replace the keyword classifier with an eval'd, guideline-grounded scoring approach (building on prior RAG evaluation work from SEDA).
-- Teamwork Graph integration to surface related past requests.
 - Marketplace listing.
 - Fuller negation/scope-aware parsing.
 
