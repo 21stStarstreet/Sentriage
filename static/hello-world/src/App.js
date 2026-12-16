@@ -218,14 +218,41 @@ function ReferralForm({ schema, initial, suggestions, onSaved }) {
         {bools.map((f) => (
           <div key={f.key} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '3px 0', borderBottom: `1px solid ${COLORS.border}`, fontSize: 13 }}>
             <span>{f.label}</span>
-            <select
-              value={values[f.key] === true ? 'yes' : values[f.key] === false ? 'no' : ''}
-              onChange={(e) => set(f.key, e.target.value === 'yes' ? true : e.target.value === 'no' ? false : null)}
-            >
-              <option value="">Unknown</option>
-              <option value="yes">Yes</option>
-              <option value="no">No</option>
-            </select>
+            {/* Three-way segmented control instead of a dropdown: one click
+                per answer, and the current answer is always visible, which
+                matters when a triager works through 16 findings per referral. */}
+            <span role="radiogroup" aria-label={f.label} style={{ display: 'inline-flex', flexShrink: 0 }}>
+              {[
+                { v: null, t: 'Unknown' },
+                { v: true, t: 'Yes' },
+                { v: false, t: 'No' },
+              ].map((opt, i) => {
+                const selected = values[f.key] === opt.v;
+                return (
+                  <button
+                    key={opt.t}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    onClick={() => set(f.key, opt.v)}
+                    style={{
+                      padding: '2px 8px',
+                      fontSize: 12,
+                      cursor: 'pointer',
+                      border: `1px solid ${selected ? '#0052CC' : COLORS.border}`,
+                      marginLeft: i === 0 ? 0 : -1,
+                      borderRadius: i === 0 ? '3px 0 0 3px' : i === 2 ? '0 3px 3px 0' : 0,
+                      background: selected ? (opt.v === true ? '#0052CC' : opt.v === false ? '#42526E' : '#DFE1E6') : 'white',
+                      color: selected && opt.v !== null ? 'white' : '#172B4D',
+                      position: 'relative',
+                      zIndex: selected ? 1 : 0,
+                    }}
+                  >
+                    {opt.t}
+                  </button>
+                );
+              })}
+            </span>
           </div>
         ))}
       </div>
