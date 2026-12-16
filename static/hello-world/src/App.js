@@ -12,6 +12,7 @@ const URGENCY_STYLE = {
   PRIORITY: { text: 'Priority', bg: '#FF8B00' },
   ROUTINE: { text: 'Routine referral', bg: '#0052CC' },
   NOT_INDICATED: { text: 'Referral not indicated', bg: '#00875A' },
+  CLINICIAN_REVIEW: { text: 'Clinician review needed', bg: '#5243AA' },
   INCOMPLETE: { text: 'Incomplete referral', bg: '#6B778C' },
 };
 

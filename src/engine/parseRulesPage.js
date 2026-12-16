@@ -109,7 +109,7 @@ function splitParam(param) {
 }
 
 // Urgency values that may appear in the optional priority-mapping table.
-export const URGENCY_VALUES = ['SAME_DAY', 'PRIORITY', 'ROUTINE', 'NOT_INDICATED', 'INCOMPLETE'];
+export const URGENCY_VALUES = ['SAME_DAY', 'PRIORITY', 'ROUTINE', 'NOT_INDICATED', 'CLINICIAN_REVIEW', 'INCOMPLETE'];
 
 // Parses the optional second table, which maps Sentriage urgency values to
 // this site's Jira priority names (priority schemes differ between sites,

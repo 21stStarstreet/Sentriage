@@ -79,11 +79,12 @@ A field left empty is **unknown**, never treated as "no". Rules that need an unk
 - **Outcome:** severity `MODERATE_TO_SEVERE`.
 - **Source difference:** EG2025's list (from the 2011 consensus) has six items and does not include palms/soles or arthritis; TR2025 has eight. Sentriage uses the TR2025 list and reports which source each matched item comes from.
 
-### S4: Severity gap (scores fit neither definition)
+### S4: Unclassified severity (known scores fit no definition)
 
-- **Source:** derived from S1 and S2 above, not a rule stated in any guideline.
-- **Condition:** (`pasi > 10` OR `bsa > 10`) AND `dlqi ≤ 10` AND no S3 criterion.
-- **Outcome:** severity `UNCLASSIFIED`, flagged for clinician review. Both definitions require DLQI > 10 for moderate-to-severe and PASI ≤ 10 AND BSA ≤ 10 for mild, so a patient with high PASI and low DLQI is not covered by either. Sentriage says so rather than picking one.
+- **Source:** derived from S1, S2 and S3 above, not a rule stated in any guideline.
+- **Condition:** S1 is false AND S2 is false AND S3 is false (all evaluated on known values).
+- **Outcome:** severity `UNCLASSIFIED`, flagged for clinician review.
+- **Why it exists:** the definitions leave real gaps. High PASI or BSA with DLQI ≤ 10 is neither mild nor moderate-to-severe. PASI and BSA ≤ 10 with DLQI > 10 and no upgrade criterion is not covered either: TR2025 p.5 says such patients *usually* show one of the upgrade features, but gives no rule for when they don't. A known PGA above TR2025's mild limit with otherwise mild scores is a third case. Sentriage says so rather than forcing a category.
 
 ### I1: Systemic therapy candidate (IPC)
 
@@ -106,7 +107,7 @@ A field left empty is **unknown**, never treated as "no". Rules that need an unk
 
 ## Urgency mapping (Sentriage's own decision, not from a guideline)
 
-The guidelines define severity and eligibility. Turning those into a queue priority is a design decision made by Sentriage, and it is configurable in Confluence:
+The guidelines define severity and eligibility. Turning those into a queue priority is a design decision made by Sentriage. The thresholds and features behind every rule are editable on the Confluence rules page; the mapping below is fixed in code (src/engine/evaluate.js), and only its final step, which Jira priority each urgency sets, is configurable on that page:
 
 | Result | Urgency |
 |---|---|
@@ -114,7 +115,11 @@ The guidelines define severity and eligibility. Turning those into a queue prior
 | S2 or S3 (moderate-to-severe), or B1 | `PRIORITY` |
 | Referral indicated (R1 or U2) and not above | `ROUTINE` |
 | S1 mild and no referral indication | `NOT_INDICATED` (suitable for primary care management) |
-| Required fields unknown, so none of the above can be decided | `INCOMPLETE` (lists the missing fields) |
-| S4 gap or I1 conflict | shown alongside the urgency as a flag for clinician review |
+| All needed fields known, but none of the above applies (e.g. S4 with no referral indication) | `CLINICIAN_REVIEW`: the guideline rules don't decide this case |
+| Required fields unknown, so none of the above can be decided | `INCOMPLETE` (lists only the missing fields that could change the urgency) |
+| S4, or any rule where sources disagree | shown alongside the urgency as a flag for clinician review |
+| I1 true while urgency is `NOT_INDICATED` (e.g. one affected nail) | flagged: IPC systemic candidacy and NICE referral criteria disagree in practice, and Sentriage leaves that call to the clinician |
+
+A same-day rule (U1) that cannot be ruled out because erythroderma or generalised pustular status is unknown makes the result `INCOMPLETE`, whatever else is known.
 
 Sentriage never issues a diagnosis. Every result is a prioritisation suggestion for the reviewing clinician, with the rules that produced it.

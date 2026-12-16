@@ -259,7 +259,24 @@ function evaluateSeverity(rowsByRule, referral, s3) {
     : { value: true, evidence: [], uses: [] };
 
   const s1 = combine(allOf, [negate(scoresHigh), negate(dlqiHigh), negate(s3Check(s3)), pgaOk]);
-  const s4 = combine(allOf, [scoresHigh, negate(dlqiHigh), negate(s3Check(s3))]);
+  const s2 = combine(allOf, [scoresHigh, dlqiHigh]);
+
+  // S4: the scores are known but fit no definition. Mild needs everything
+  // at or below threshold (and PGA <= 2 in TR2025); moderate-to-severe by
+  // scores needs PASI or BSA above threshold AND DLQI above threshold, or
+  // an upgrade criterion. Two common patterns fall between them:
+  //   - high PASI/BSA with DLQI at or below threshold,
+  //   - PASI and BSA at or below threshold with DLQI above it and none of
+  //     the upgrade criteria (TR2025 p.5 says such patients "usually" show
+  //     one of them, but gives no rule for when they don't),
+  // plus a known PGA above TR2025's mild limit with otherwise mild scores.
+  // Sentriage reports these as unclassified instead of forcing a category.
+  const s4 = combine(allOf, [negate(s1), negate(s2), negate(s3Check(s3))]);
+
+  const scoreSummary = ['pasi', 'bsa', 'dlqi', 'pga']
+    .filter((k) => isKnown(referral[k]))
+    .map((k) => `${SHORT_LABELS[k]} ${referral[k]}`)
+    .join(', ');
 
   const citeS1 = dedupeCitations([...s2Rows, ...(pgaRow ? [pgaRow] : [])]);
   return [
@@ -275,11 +292,9 @@ function evaluateSeverity(rowsByRule, referral, s3) {
       id: 'S4',
       name: RULE_NAMES.S4,
       outcome: s4.value,
-      evidence: s4.value
-        ? [...scoresHigh.evidence, `DLQI ${referral.dlqi} not above ${p.dlqi?.value}`, 'no upgrade criteria']
-        : [],
+      evidence: s4.value ? [`${scoreSummary}; no upgrade criteria`] : [],
       uses: s4.uses,
-      citations: dedupeCitations(s2Rows),
+      citations: citeS1,
     },
   ];
 }
@@ -295,6 +310,8 @@ function s3Check(s3) {
 // ---------------------------------------------------------------------------
 
 const URGENCY_ORDER = ['NOT_INDICATED', 'ROUTINE', 'PRIORITY', 'SAME_DAY'];
+// Outside the order above: INCOMPLETE (data missing) and CLINICIAN_REVIEW
+// (data complete, but no guideline rule decides the case).
 
 /**
  * @param {object} referral   structured referral fields (see REFERRAL_FIELDS); null/undefined = unknown
@@ -346,7 +363,16 @@ export function evaluateReferral(referral, ruleRows) {
     }
     if (outcomes.includes(null) || outcomes.includes('conflict')) undetermined.push(tier);
   }
-  if (!confirmed && undetermined.length === 0 && is('S1') === true) confirmed = 'NOT_INDICATED';
+  // Nothing triggered and nothing left undetermined: mild disease with no
+  // referral indication means primary care management. Any other
+  // fully-known combination (e.g. unclassified severity with no referral
+  // indication) is outside what the guideline rules decide, so it goes to
+  // clinician review rather than being given a tier Sentriage made up.
+  let needsReview = false;
+  if (!confirmed && undetermined.length === 0) {
+    if (is('S1') === true) confirmed = 'NOT_INDICATED';
+    else needsReview = true;
+  }
   // A higher tier that can't be ruled out keeps the result open, so only
   // tiers above the confirmed one count as "could escalate".
   const couldEscalateTo = confirmed
@@ -359,6 +385,7 @@ export function evaluateReferral(referral, ruleRows) {
   let urgency;
   if (confirmed === 'SAME_DAY') urgency = 'SAME_DAY';
   else if (couldEscalateTo.includes('SAME_DAY')) urgency = 'INCOMPLETE';
+  else if (needsReview) urgency = 'CLINICIAN_REVIEW';
   else urgency = confirmed || 'INCOMPLETE';
 
   // ---- Missing fields -----------------------------------------------------
@@ -386,7 +413,11 @@ export function evaluateReferral(referral, ruleRows) {
   // ---- Flags --------------------------------------------------------------
   const flags = [];
   if (is('S4') === true) {
-    flags.push({ type: 'SEVERITY_GAP', rule: 'S4', message: 'PASI/BSA above threshold but DLQI not: neither the mild nor the moderate-to-severe definition applies. Clinician review needed.' });
+    flags.push({
+      type: 'SEVERITY_GAP',
+      rule: 'S4',
+      message: `Scores (${results.S4.evidence.join('')}) fit neither the mild nor the moderate-to-severe definition. Clinician review needed.`,
+    });
   }
   for (const res of Object.values(results)) {
     if (res.outcome === 'conflict') {
@@ -398,6 +429,18 @@ export function evaluateReferral(referral, ruleRows) {
           .join('; ')}.`,
       });
     }
+  }
+  // The IPC systemic-candidate criteria (TR2025/EG2025) and NICE's referral
+  // criteria are separate rule sets and can disagree in practice: one
+  // affected nail makes a patient a systemic therapy candidate under IPC,
+  // but isn't a NICE referral indication. Sentriage doesn't resolve that;
+  // it makes sure the clinician sees it.
+  if (is('I1') === true && urgency === 'NOT_INDICATED') {
+    flags.push({
+      type: 'SYSTEMIC_CANDIDATE',
+      rule: 'I1',
+      message: 'Meets the IPC criteria for systemic therapy candidacy, although no referral criterion applies. Consider whether referral is needed for systemic therapy.',
+    });
   }
   if (is('P1') === true) {
     flags.push({ type: 'PSA_ASSESSMENT', rule: 'P1', message: 'Joint symptoms reported: psoriatic arthritis assessment indicated.' });

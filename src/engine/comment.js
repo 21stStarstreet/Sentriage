@@ -9,6 +9,7 @@ export const URGENCY_TEXT = {
   PRIORITY: 'Priority',
   ROUTINE: 'Routine referral',
   NOT_INDICATED: 'Referral not indicated (primary care management)',
+  CLINICIAN_REVIEW: 'Clinician review: guideline rules do not decide this case',
   INCOMPLETE: 'Incomplete referral: more information needed',
 };
 
