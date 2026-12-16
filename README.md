@@ -6,14 +6,14 @@ Built for [Atlassian Codegeist 2026](https://codegeist.devpost.com/) — Special
 
 ## What it does
 
-Sentriage is an Atlassian Forge app that adds an issue panel to Jira Service Management requests. For a dermatology referral request, it:
+Sentriage is an Atlassian Forge app that assesses referral urgency for a dermatology triage queue, available both as a Jira issue panel and as a conversational Rovo agent (with the same assessment exposed as a Rovo MCP tool for other agents to call). For a given issue, it:
 
 1. Reads the issue's summary and description.
-2. Scores an urgency level (`high` / `medium` / `low`) using a conservative, rule-based keyword classifier — when the signal is ambiguous, it always rounds up to the more urgent tier rather than the less urgent one.
-3. Searches a connected Confluence space for clinical referral guidelines (pages tagged `sentriage-guideline`) that match the clinical term the classifier keyed off of, and surfaces the matching passage directly in the panel.
+2. Scores an urgency level (`high` / `medium` / `low`) using a conservative, negation-aware keyword classifier — when the signal is ambiguous, it always rounds up to the more urgent tier rather than the less urgent one.
+3. Searches a connected Confluence space for clinical referral guidelines (pages tagged `sentriage-guideline`), OR-ing together every clinical term the classifier matched, and surfaces the matching passage(s) directly.
 4. Flags when two matching guideline pages disagree, so the assessment is never presented as more settled than it actually is.
 
-The goal is to give a triage agent a fast, defensible first read on urgency — grounded in an organization's own clinical guidelines in Confluence, not a black box — while leaving the final call to a human.
+The goal is to give a triage agent a fast, defensible first read on urgency — grounded in an organization's own clinical guidelines in Confluence, not a black box — while leaving the final call to a human. Every assessment (panel or Rovo) is explicit that this is a supporting, rule-based read, not a clinical diagnosis.
 
 ## Why
 
@@ -21,11 +21,14 @@ This builds on earlier work on SEDA, a psoriasis referral decision-support syste
 
 ## Architecture
 
-- **`manifest.yml`** — declares a `jira:issuePanel` module (`sentriage-triage-panel`) backed by a Forge function resolver, plus the scopes needed to read Jira issues and search/read Confluence content.
-- **`src/index.js`** — the resolver. Exposes `getTriageAssessment`, which:
-  - Fetches the issue's summary/description via `asUser()` (so it only ever sees what the requesting user can see).
-  - Runs the keyword-based urgency classifier.
-  - Searches Confluence via `asApp()` with a CQL query scoped to the `sentriage-guideline` label, built from the specific clinical term that was matched (not the raw issue text — see [Known limitations](#known-limitations)).
+- **`manifest.yml`** — declares:
+  - a `jira:issuePanel` module (`sentriage-triage-panel`) backed by a Forge function resolver;
+  - a `rovo:agent` module (`sentriage-triage-agent`) for conversational triage queries in Rovo Chat;
+  - a `rovo:mcp` module (`sentriage-triage-mcp`) exposing the same assessment as an MCP tool for other (including customer-built) Rovo agents;
+  - one shared `action` module (`assess-referral-urgency`) that both the agent and the MCP module call;
+  - the scopes needed to read Jira issues, search/read Confluence content, and (`read:chat:rovo`) expose the action to customer-created agents.
+- **`src/triage.js`** — the shared assessment logic used by both entry points: fetches the issue via `asUser()` (so it only ever sees what the requesting user can see), runs the negation-aware keyword classifier, and searches Confluence via `asApp()` with a CQL query scoped to the `sentriage-guideline` label. Never throws — always returns a plain object, with an `error` field on failure, since Rovo action functions must return an object rather than erroring.
+- **`src/index.js`** — two thin entry points over `triage.js`: the issue-panel resolver (`getTriageAssessment`) and the Rovo action handler (`assessReferralUrgency`).
 - **`static/hello-world/src/App.js`** — the custom UI React frontend rendered inside the issue panel. Calls `getTriageAssessment` via `@forge/bridge`, re-fetches on `JIRA_ISSUE_CHANGED`, and renders the urgency badge, any guideline conflict warning, and the matched guideline excerpt(s).
 
 ## Setup
@@ -37,22 +40,25 @@ forge deploy
 forge install
 ```
 
-In Confluence, create one or more pages describing referral criteria, tag each with the label `sentriage-guideline`. Sentriage will surface the ones that match an issue's urgency signal.
+In Confluence, create one or more pages describing referral criteria, tag each with the label `sentriage-guideline`. Sentriage will surface the ones that match an issue's urgency signal, through either the issue panel or the Rovo agent/MCP tool.
+
+Testing the Rovo agent requires a site with Rovo enabled (most free developer sites don't have it) — a Forge demo site (`forge site provision`) works well for this.
 
 ## Known limitations (Day 1)
 
 Being upfront about where this stands, rather than overstating it:
 
-- **Negation handling is simple, not full NLP.** A short lookbehind window catches common patterns ("no systemic symptoms", "denies joint involvement", "without rapid progression"), but it isn't scoped negation parsing and can miss more complex phrasing.
-- **Guideline search is keyed off matched clinical keywords, not full semantic understanding.** It ORs together every clinical term the classifier matched (not just one), which is far more robust than a single term, but it's still keyword-based rather than a true semantic/guideline-grounded match — a guideline using entirely different terminology than the keyword list will still go unmatched.
+- **Negation handling is simple, not full NLP.** A short lookbehind window catches common patterns ("no systemic symptoms", "denies joint involvement"), but it isn't full negation-scope parsing and can miss more complex phrasing.
+- **Guideline search is keyword-based, not semantic.** It ORs together every clinical term the classifier matched against the `sentriage-guideline` label, which is more robust than matching on a single term but still keyed off the same fixed keyword list rather than a true semantic/guideline-grounded match.
 - **Keyword list is small and illustrative**, not a validated clinical ruleset.
+- **Confluence search-index latency.** A newly created or newly labeled guideline page can take a few minutes to become searchable via CQL; a guideline added moments ago may briefly show as unmatched.
 
 ## Roadmap
 
 - Replace the keyword classifier with an eval'd, guideline-grounded scoring approach (building on prior RAG evaluation work from SEDA).
-- Rovo agent + Rovo MCP integration for conversational triage queries.
 - Teamwork Graph integration to surface related past requests.
-- Fuller negation/scope-aware text parsing.
+- Marketplace listing.
+- Fuller negation/scope-aware parsing.
 
 ## License
 
