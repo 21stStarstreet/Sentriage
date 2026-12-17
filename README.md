@@ -14,7 +14,7 @@ Sentriage is an Atlassian Forge app for psoriasis referrals. On each Jira issue 
 
 1. **Evaluates the referral against explicit guideline rules**: same-day referral for generalised pustular psoriasis or erythroderma (NICE CG153 1.2.1.11), severity by PASI/BSA/DLQI and the upgrade criteria (TR2025 p.5, EuroGuiDerm 2025 p.23), referral indications (NICE CG153 1.2.1.10), systemic therapy candidacy (IPC criteria), biologic eligibility (TR2025 p.42) and psoriatic arthritis assessment (NICE CG153 1.2.2.1).
 2. **Shows why**: every conclusion lists the rule, the patient values that triggered it, and the source and page it comes from.
-3. **Never treats unknown as "no"**: if erythroderma status is unknown, a same-day referral can't be ruled out, so the result is *incomplete*, with only the missing information that could still change the urgency listed. That list is what the triager sends back to the referrer.
+3. **Never treats unknown as "no"**: if erythroderma status is unknown, a same-day referral can't be ruled out, so the result is *incomplete*, with only the missing information that could still change the urgency listed. That list is what the triager sends back to the referrer. A question extra data can't settle, such as two sources disagreeing, is reported as *clinician review* instead, never as missing information.
 4. **Surfaces disagreements between guidelines instead of hiding them**: TR2025 states the IPC body-surface-area criterion as BSA ≥ 10, EuroGuiDerm as BSA > 10%. For a patient with BSA exactly 10, Sentriage shows both sources and their different answers.
 5. **Says when the rules don't decide**: some score combinations fit neither the mild nor the moderate-to-severe definition. Sentriage reports *clinician review needed* rather than inventing a category.
 6. **Keeps the rules in Confluence**: thresholds and criteria live in a table on the *Sentriage Triage Rules* page, each row with its source. Edit a threshold there and every assessment changes. Add a row with your clinic's own threshold next to the guideline's, and Sentriage shows where your policy and the guideline disagree for a patient. EuroGuiDerm itself invites national societies to define their own severity grading (p.24).
@@ -74,7 +74,7 @@ npm run eval
 
 Writes `eval/report.md` and `eval/clinician-review.csv`:
 
-- **Specification conformance (39 cases)**: every rule, threshold boundaries (PASI and DLQI at 10, BSA 10 vs 11, age 18, PGA 2, one vs two nails), unknown-data behaviour, the BSA source conflict, and a clinic's own threshold row overriding the guideline's.
+- **Specification conformance (42 cases)**: every rule, threshold boundaries (PASI and DLQI at 10, BSA 10 vs 11, age 18, PGA 2, one vs two nails), unknown-data behaviour, the BSA source conflict, and a clinic's own rows next to the guideline's (including a disputed same-day rule, which never yields a lower tier).
 - **Rules page parsing (11 cases)**: including the markup Confluence's editor adds, and invalid pages that must be rejected whole.
 - **Text prefill (6 cases)**: including numbers that must not be picked up.
 - **Clinician review sheet**: 12 realistic, deliberately mixed vignettes (borderline scores, conflicting signals, missing information) with Sentriage's output and an empty column for a dermatologist's own urgency. Agreement is reported for the rows a clinician fills in.
@@ -87,8 +87,11 @@ What this does and doesn't show: the conformance cases were written from the cat
 npm install
 cd static/hello-world && npm install --legacy-peer-deps && npm run build && cd ../..
 forge deploy
-forge install
+forge install --product jira --site <your-site>.atlassian.net
+forge install --product confluence --site <your-site>.atlassian.net
 ```
+
+Sentriage is a Jira app with Confluence as an optional Atlassian app; it must be installed in both to read the rules page.
 
 Then create a Confluence page titled **Sentriage Triage Rules** containing the rules table (the layout is in docs/CRITERIA.md; `renderRulesTable` in `src/engine/parseRulesPage.js` generates it from the built-in rules). Without the page, Sentriage uses its built-in rules and says so on every issue. Optionally add a second table with columns *Urgency* and *Jira priority* to have confirmations set the priority.
 
@@ -101,6 +104,7 @@ Testing the Rovo agent needs a site with Rovo enabled; a Forge demo site (`forge
 - **Mixed health systems.** The demo rule set combines UK referral rules with Turkish and European severity definitions, labelled throughout. A real deployment would use the clinic's own pathway.
 - **Rule logic is in code; parameters are in Confluence.** Thresholds, feature lists and sources are editable on the page; the structure of each rule (which parameters combine with AND or OR) and the urgency mapping are versioned in code.
 - **Prefill is numbers only**, by design.
+- **Teamwork Graph is a preview API.** During development the similar-referrals query intermittently failed on Atlassian's side (`PERMISSION_RATE_LIMITED`, 503). Sentriage retries once and otherwise shows no similar referrals, without blocking the triage.
 
 ## License
 
